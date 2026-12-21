@@ -4,7 +4,8 @@
 // Arma un ambiente limpio y desechable (nunca toca producción):
 //   1. Dos bases de datos nuevas (modo "pago simulado" y modo "banco"),
 //      con todas las migraciones y las graderías.
-//   2. El banco simulado (imita la API de Banco Económico).
+//   2. El banco simulado (imita la API de Banco Económico) y el procesador
+//      cripto simulado (imita la API de NOWPayments).
 //   3. Dos servidores de la app: uno con pago simulado y otro conectado al
 //      banco simulado.
 // Corre todas las pruebas, revisa las reglas del dinero en ambas bases y
@@ -27,7 +28,7 @@ import pg from "pg";
 const WEB = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const args = new Set(process.argv.slice(2));
 const PG_ADMIN = process.env.PG_ADMIN ?? "postgresql://postgres@/postgres?host=/tmp/pg&port=5544";
-const PUERTO_SIM = 3201, PUERTO_BANCO = 3202, PUERTO_SIMULADOR = 4555;
+const PUERTO_SIM = 3201, PUERTO_BANCO = 3202, PUERTO_SIMULADOR = 4555, PUERTO_CRIPTO = 4566;
 const CRON = "cron-de-prueba-" + Date.now();
 const AVISO = "aviso-de-prueba-" + Date.now();
 const procesos = [];
@@ -161,6 +162,10 @@ try {
     PUERTO: String(PUERTO_SIMULADOR),
     AVISO_URL: `http://localhost:${PUERTO_BANCO}/api/pagos/baneco/notificacion?clave=${AVISO}`,
   });
+  lanzar("procesador cripto simulado", "node", ["db/pruebas/cripto-simulado.mjs"], {
+    PUERTO: String(PUERTO_CRIPTO),
+    AVISO_URL: `http://localhost:${PUERTO_BANCO}/api/pagos/cripto/notificacion`,
+  });
   const comun = { NODE_ENV: "production", CRON_SECRET: CRON, PAGOS_PROVEEDOR: "", VENTA_REAL: "" };
   lanzar("servidor simulado", "npx", ["next", "start", "-p", String(PUERTO_SIM)], {
     ...comun, DATABASE_URL: dbSim, PAGOS_SIMULADOS: "1",
@@ -170,20 +175,24 @@ try {
     BANECO_URL: `http://localhost:${PUERTO_SIMULADOR}/ApiGateway`, BANECO_PERMITIR_HTTP: "1",
     BANECO_USUARIO: "simulador", BANECO_PASSWORD: "clave-del-simulador",
     BANECO_LLAVE_AES: "SimuladorLlave32CaracteresExacto", BANECO_CUENTA: "1000000001", BANECO_AVISO_CLAVE: AVISO,
+    CRIPTO_URL: `http://localhost:${PUERTO_CRIPTO}`, CRIPTO_PERMITIR_HTTP: "1", CRIPTO_API_KEY: "llave-simulador-cripto",
+    CRIPTO_IPN_SECRETO: "secreto-ipn-del-simulador-cripto", CRIPTO_TASA_BS_USD: "6.96",
   });
   await esperarPuerto(`http://localhost:${PUERTO_SIMULADOR}/simulador/estado`);
+  await esperarPuerto(`http://localhost:${PUERTO_CRIPTO}/simulador/estado`);
   await esperarPuerto(`http://localhost:${PUERTO_SIM}/api/salud`);
   await esperarPuerto(`http://localhost:${PUERTO_BANCO}/api/salud`);
   console.log("todo arriba");
 
   const SIM = { BASE: `http://localhost:${PUERTO_SIM}`, DATABASE_URL: dbSim, CRON_SECRET: CRON };
-  const BAN = { BASE: `http://localhost:${PUERTO_BANCO}`, BANCO: `http://localhost:${PUERTO_SIMULADOR}`, DATABASE_URL: dbBanco, CRON_SECRET: CRON, AVISO_CLAVE: AVISO };
+  const BAN = { BASE: `http://localhost:${PUERTO_BANCO}`, BANCO: `http://localhost:${PUERTO_SIMULADOR}`, CRIPTO: `http://localhost:${PUERTO_CRIPTO}`, DATABASE_URL: dbBanco, CRON_SECRET: CRON, AVISO_CLAVE: AVISO };
 
   correr("Comprobador de tokens de Google", "bun", ["run", "db/pruebas/google.test.ts"]);
   correr("API de punta a punta", "node", ["db/pruebas/api.test.mjs"], SIM);
   correr("Seguridad y casos raros", "node", ["db/pruebas/api-seguridad.test.mjs"], SIM);
   correr("Pagos con QR del banco", "node", ["db/pruebas/pagos-qr.test.mjs"], BAN);
   correr("Dinero: pago doble, pagos desconocidos, tareas, límites, cuentas", "node", ["db/pruebas/dinero.test.mjs"], BAN);
+  correr("Criptomonedas: USDT, USDC, Bitcoin y Lightning", "node", ["db/pruebas/cripto.test.mjs"], BAN);
 
   if (args.has("--navegador")) {
     mkdirSync("/tmp/t/cap", { recursive: true });

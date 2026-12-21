@@ -79,6 +79,24 @@ Los errores responden `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `
   caracteres), si `dueDate` debe ser hoy, y registrar la dirección de aviso.
 - **Tarea programada:** `/api/cron/liberar` debe correr **cada minuto** con `CRON_SECRET`.
 
+## Pagos con criptomonedas (prueba, 21/12/2026)
+
+Prueba de punta a punta con un procesador cripto **simulado** (`db/pruebas/cripto-simulado.mjs`, imita la
+API de NOWPayments). Medios: USDT (TRON, Ethereum, Polygon), USDC (Ethereum), Bitcoin y Bitcoin Lightning.
+
+- El precio sigue en bolivianos. Al crear el cobro se fijan la tasa (`CRIPTO_TASA_BS_USD`), el precio en
+  dólares y el monto exacto en cripto (`iniciar_cobro_orden_con`, migración `0005_cobros_cripto.sql`).
+- Se confirma solo con la respuesta del procesador a nuestra consulta (`confirmar_cobro_cripto`). El aviso
+  del procesador debe venir firmado (HMAC-SHA512, cabecera `x-nowpayments-sig`) y aun así solo dispara la consulta.
+- Pagó de menos, en otra moneda o por otra red → para devolver. Pagó de más → se entrega y la diferencia
+  queda anotada. Un pago cripto no se puede anular: se sigue vigilando hasta que el procesador lo cierre.
+- Cambiar de QR del banco a cripto (o al revés) anula el cobro anterior; su QR se anula en el banco.
+- Rutas: `POST /api/ordenes/:id/cobro` con `{"medio":"USDT/TRON"}`, `GET /api/pagos/cripto/medios`,
+  `POST /api/pagos/cripto/notificacion`. Código: `app/server/cripto.ts` (cambiar de procesador = cambiar ese archivo).
+- Variables: `CRIPTO_URL`, `CRIPTO_API_KEY`, `CRIPTO_IPN_SECRETO`, `CRIPTO_TASA_BS_USD`. Con `VENTA_REAL=1`
+  cripto queda apagado salvo `CRIPTO_EN_VENTA_REAL=1`. La reventa por ahora se paga solo con QR.
+- Falta: la pantalla (requiere aprobar cómo se ve), conciliación diaria contra el procesador, procesador real.
+
 ## Pruebas
 
 Ninguna de estas pruebas debe correr contra la base de producción: crean usuarios y compras.
@@ -96,7 +114,7 @@ del dinero (`db/pruebas/invariantes-dinero.sql`) y de los asientos en ambas base
 resumen. Sale con código 1 si algo falla. GitHub corre lo mismo en cada cambio
 (`.github/workflows/pruebas.yml`). Variable `PG_ADMIN`: un PostgreSQL donde se puedan crear bases.
 
-Resultado del 21/12/2026: **315 de 315 comprobaciones**.
+Resultado del 21/12/2026: **363 de 363 comprobaciones** (incluye 48 de criptomonedas).
 
 | Prueba | Cómo se corre | Qué revisa |
 |---|---|---|
@@ -104,6 +122,7 @@ Resultado del 21/12/2026: **315 de 315 comprobaciones**.
 | `db/pruebas/api-seguridad.test.mjs` | igual, más `CRON_SECRET=…` | 66 casos: sesiones falsas o vencidas, inyección, otro sitio web, límites, datos de otra persona, carreras en reventa, vencimientos y pago tardío, cabeceras |
 | `db/pruebas/pagos-qr.test.mjs` | con `db/pruebas/banco-simulado.mjs` corriendo y el servidor apuntando a él (ver encabezados) | 42 casos: QR por el monto exacto, pago detectado sin aviso y con aviso, avisos falsos, monto distinto, vencimientos y anulación, pago tardío, reventa apartada, banco caído, token vencido, pestañas simultáneas |
 | `db/pruebas/dinero.test.mjs` | igual que pagos-qr | 39 casos: pago doble de la misma compra (se marca para devolver), pago a un QR desconocido (se anota), tareas sin reloj (una visita al plano vence y anula QR), límites por IP de registro e ingreso, cuenta creada con correo ajeno (Google la recupera), panel de dinero solo para administradores, reglas del dinero |
+| `db/pruebas/cripto.test.mjs` | con `db/pruebas/cripto-simulado.mjs` y el banco simulado | 48 casos: USDT/USDC/Bitcoin/Lightning, monto fijo aunque cambie el precio, confirmaciones de red, avisos con firma falsa, pagó de menos/de más, red equivocada, pago tardío, cambio de QR a cripto, reglas del dinero |
 | `db/pruebas/google.test.ts` | `bun run db/pruebas/google.test.ts` | 10 tokens de Google falsificados o vencidos |
 | `db/pruebas/carga/*.sql` + `*.pgbench` | ver el encabezado de `preparar.sql` | 200 compradores simultáneos sobre la base, reglas después, vencimientos |
 | `db/pruebas/carga/web.mjs` | `BASE=… DATABASE_URL=… PERSONAS=1500 node …` | plano bajo carga, 1.500 compras a la vez, 150 ingresos a la vez |
