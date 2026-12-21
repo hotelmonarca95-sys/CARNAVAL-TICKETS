@@ -225,7 +225,7 @@ export default function Header({ variant }: HeaderProps) {
           {/* Mobile: avatar (si hay sesión) + botón hamburguesa */}
           <div className="flex items-center gap-2 lg:hidden">
             {user && (
-              <span className="max-w-28 truncate rounded-full border border-gold-500/40 px-2.5 py-1 text-[11px] font-bold text-gold-400">
+              <span className="hidden max-w-28 truncate rounded-full border border-gold-500/40 px-2.5 py-1 text-[11px] font-bold text-gold-400 min-[480px]:inline-block">
                 {user.name.split(" ")[0]}
               </span>
             )}

@@ -37,7 +37,7 @@ bun run test:e2e             # jest e2e (test/*.e2e-spec.ts)
 
 Postgres for local dev is provided via `docker-compose.yml` (`docker compose up -d`, exposes `5432`, db `tickets`, user/pass `postgres`/`postgres`). `apps/api/prisma/schema.prisma` currently only declares the datasource/generator — no models yet.
 
-There is no root-level test runner; tests currently only exist under `apps/api`.
+There is no root-level test runner. Backend tests live in `apps/web/db/pruebas/` (see `apps/web/db/README.md`).
 
 ## Architecture
 
@@ -60,7 +60,8 @@ The real backend lives **inside `apps/web`**, not in `apps/api` (still unused sc
 - **Server-backed screens**: login/registro, `/graderias/[id]` seat map (`useGraderiaEnVenta`), `/graderias/[id]/comprar`, `/misAsientos`, `/reventa`, `/panel-graderia/verificar`, `/dashboard` assignments. Client adapters: `app/lib/compra/compra.tsx`, `app/lib/reventa/reventa.ts`, `app/lib/admin/asignaciones.ts`.
 - **Still browser-only (localStorage)**: the owner panel layers under `app/lib/panel-graderia/` (edited zones, sale phases, removed/reserved seats) and `/reportes`. They do not reach the server or buyers yet.
 - **Payments are simulated** and off unless `PAGOS_SIMULADOS=1`. Never let the browser mark an order as paid.
-- **Tests**: `apps/web/db/pruebas/api.test.mjs` (end-to-end against a running server + seeded DB) and `db/pruebas/google.test.ts`.
+- **Tests**: see the table in `apps/web/db/README.md` (API, security, load, browser). The seat-map route keeps a 1-second in-process cache, so tests that buy and then read the map must wait 1.1 s.
+- **Security headers** are set in `apps/web/next.config.js` (frame-ancestors, nosniff, referrer, permissions, HSTS).
 - Grandstand/seat *shape* still comes from `apps/web/app/data/graderia.ts` (~12k lines, auto-generated — regenerate, don't hand-edit); `db/generar-seed.ts` turns it into `db/seed/graderias.sql`.
 - `apps/web/app/services/gradia.service.ts` is dead/commented-out code.
 

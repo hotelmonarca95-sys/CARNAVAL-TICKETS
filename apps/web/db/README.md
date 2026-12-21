@@ -42,14 +42,28 @@ Los errores responden `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `
 
 ## Pruebas
 
-Con el servidor corriendo con `PAGOS_SIMULADOS=1` sobre una base recién sembrada:
+Ninguna de estas pruebas debe correr contra la base de producción: crean usuarios y compras.
 
-```sh
-BASE=http://localhost:3000 DATABASE_URL=... node db/pruebas/api.test.mjs
-```
+| Prueba | Cómo se corre | Qué revisa |
+|---|---|---|
+| `db/pruebas/api.test.mjs` | `BASE=… DATABASE_URL=… node db/pruebas/api.test.mjs` | 54 casos: sesión, compra, QR, puerta, reventa, permisos, 60 personas por el mismo asiento |
+| `db/pruebas/api-seguridad.test.mjs` | igual, más `CRON_SECRET=…` | 66 casos: sesiones falsas o vencidas, inyección, otro sitio web, límites, datos de otra persona, carreras en reventa, vencimientos y pago tardío, cabeceras |
+| `db/pruebas/google.test.ts` | `bun run db/pruebas/google.test.ts` | 10 tokens de Google falsificados o vencidos |
+| `db/pruebas/carga/*.sql` + `*.pgbench` | ver el encabezado de `preparar.sql` | 200 compradores simultáneos sobre la base, reglas después, vencimientos |
+| `db/pruebas/carga/web.mjs` | `BASE=… DATABASE_URL=… PERSONAS=1500 node …` | plano bajo carga, 1.500 compras a la vez, 150 ingresos a la vez |
+| `db/pruebas/navegador/*.py` | Playwright (`B=… DBN=… python3 …`) | recorrido completo en computadora (24) y en celular (17) |
 
-Son 53 comprobaciones de punta a punta: sesión, compra, QR, puerta, reventa, permisos entre
-usuarios y 60 personas pidiendo el mismo asiento a la vez.
+Los servidores de prueba deben correr con `PAGOS_SIMULADOS=1`. El plano de asientos se comparte
+1 segundo entre visitas simultáneas, así que una prueba que compra y enseguida mira el plano debe
+esperar ese segundo.
+
+### Resultados (21/12/2026, máquina de 2 núcleos con base, servidor y simulador juntos)
+
+- Base de datos: 200 compradores durante 20 s → 53.021 operaciones (2.670/s), 0 fallas, 0 bloqueos
+  mutuos; la gradería de 2.403 asientos se agotó y las 8 reglas quedaron en 0.
+- Web en modo producción: plano 487 visitas/s (mediana 0,6 s); 1.500 personas comprando a la vez
+  → 1.012 compras, 0 errores del servidor (mediana 2,7 s para apartar); 150 ingresos simultáneos
+  → mediana 1,5 s. Ningún asiento con dos entradas.
 
 ## Qué pantallas ya usan el servidor
 

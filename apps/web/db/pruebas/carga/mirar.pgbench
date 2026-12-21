@@ -1,0 +1,7 @@
+-- Gente mirando el plano mientras otros compran (la misma consulta que usa /api/graderias/:id/asientos).
+select count(*) from (
+  select a.numero, case when e.en_reventa then 'reventa'
+                        when a.estado = 'retenido' and a.retenido_hasta < now() then 'libre'
+                        else a.estado end
+    from asientos a left join entradas e on e.asiento_id = a.id
+   where a.graderia_id = 'predio-4' and a.evento = 'carnaval') t;

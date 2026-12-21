@@ -63,6 +63,7 @@ const hash = (await db.query("select password_hash from usuarios where usuario =
 ok(hash.startsWith("scrypt$") && !hash.includes("clave-larga"), "la contraseña se guarda cifrada, no en texto");
 
 // ---------- Plano y compra ----------
+await new Promise((res) => setTimeout(res, 1100)); // plano fresco (se comparte 1 s entre visitas)
 r = await visita("GET", `/api/graderias/${G}/asientos?evento=${EV}`);
 ok(r.status === 200 && r.json.asientos.length === 351, "plano público de Experiencia Gold: 351 asientos");
 ok(!JSON.stringify(r.json).includes("retenido_por") && /s-maxage/.test(r.cabeceras.get("cache-control")), "el plano no expone personas y se puede cachear");
@@ -80,7 +81,9 @@ r = await ana("POST", "/api/ordenes", { graderiaId: G, eventoId: EV, asientos: [
 ok(r.json.orden?.id === orden.id, "doble clic devuelve la misma orden");
 r = await beto("POST", "/api/ordenes", { graderiaId: G, eventoId: EV, asientos: [s2, s3], clave: clave() });
 ok(r.status === 409 && r.json.error.codigo === "ASIENTO_NO_DISPONIBLE", "Beto no puede tomar un asiento apartado");
+await new Promise((res) => setTimeout(res, 1100)); // el plano se comparte 1 s entre visitas
 r = await visita("GET", `/api/graderias/${G}/asientos?evento=${EV}`);
+ok(r.json.asientos.find((a) => a.numero === s1).estado === "retenido", "el plano muestra los asientos de Ana como apartados");
 ok(r.json.asientos.find((a) => a.numero === s3).estado === "libre", "todo o nada: el otro asiento de Beto quedó libre");
 r = await visita("GET", `/api/graderias/${G}/asientos?evento=primerConvite`);
 ok(r.json.asientos.find((a) => a.numero === s1).estado === "libre", "el mismo asiento sigue libre para el otro evento");

@@ -6,7 +6,9 @@ import { usuarioDe, type Usuario } from "./sesion";
 
 type Rol = Usuario["rol"];
 type Contexto<P> = { req: Request; params: P; usuario: Usuario | null; cuerpo: unknown; rid: string };
-type Resultado = { datos: unknown; status?: number; cabeceras?: Record<string, string> };
+// `jsonListo`: cuerpo ya convertido a texto (lo usa la memoria corta del plano para no
+// volver a convertir 200 KB en cada visita).
+type Resultado = { datos?: unknown; jsonListo?: string; status?: number; cabeceras?: Record<string, string> };
 type Opciones = { sesion?: "requerida" | "opcional" | "ninguna"; roles?: Rol[] };
 
 const MAX_CUERPO = 20_000;
@@ -60,10 +62,11 @@ export function ruta<P = Record<string, string>>(
 
       const r = await manejador({ req, params: await extra.params, usuario, cuerpo, rid });
       status = r.status ?? 200;
-      return Response.json(r.datos, {
-        status,
-        headers: { "cache-control": "no-store", "x-request-id": rid, ...r.cabeceras },
-      });
+      const headers = { "cache-control": "no-store", "x-request-id": rid, ...r.cabeceras };
+      if (r.jsonListo !== undefined) {
+        return new Response(r.jsonListo, { status, headers: { "content-type": "application/json", ...headers } });
+      }
+      return Response.json(r.datos, { status, headers });
     } catch (e) {
       const err = aErrorApi(e);
       status = err.status;
