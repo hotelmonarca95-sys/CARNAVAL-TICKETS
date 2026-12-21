@@ -1,0 +1,11 @@
+import { tx } from "../../../server/db";
+import { ErrorApi } from "../../../server/errores";
+import { uuid } from "../../../server/esquemas";
+import { ruta } from "../../../server/http";
+
+// Cancela una compra que todavía no se pagó y suelta sus asientos.
+export const DELETE = ruta<{ id: string }>({}, async ({ usuario, params }) => {
+  if (!uuid.safeParse(params.id).success) throw new ErrorApi(404, "ORDEN_NO_ENCONTRADA", "No encontramos esa compra.");
+  await tx(usuario!.id, (c) => c.query("select cancelar_orden($1)", [params.id]));
+  return { datos: { ok: true } };
+});
