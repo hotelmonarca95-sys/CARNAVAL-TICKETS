@@ -9,7 +9,9 @@ type Contexto<P> = { req: Request; params: P; usuario: Usuario | null; cuerpo: u
 // `jsonListo`: cuerpo ya convertido a texto (lo usa la memoria corta del plano para no
 // volver a convertir 200 KB en cada visita).
 type Resultado = { datos?: unknown; jsonListo?: string; status?: number; cabeceras?: Record<string, string> };
-type Opciones = { sesion?: "requerida" | "opcional" | "ninguna"; roles?: Rol[] };
+// `origenLibre`: solo para avisos de otros sistemas (el banco), que no vienen de
+// nuestra página. Esas rutas no deben usar la sesión de nadie.
+type Opciones = { sesion?: "requerida" | "opcional" | "ninguna"; roles?: Rol[]; origenLibre?: boolean };
 
 const MAX_CUERPO = 20_000;
 
@@ -37,7 +39,7 @@ export function ruta<P = Record<string, string>>(
     let codigo: string | undefined;
     try {
       const muta = req.method !== "GET" && req.method !== "HEAD";
-      if (muta && !mismoOrigen(req)) throw new ErrorApi(403, "ORIGEN_NO_PERMITIDO", "Solicitud no permitida.");
+      if (muta && !opciones.origenLibre && !mismoOrigen(req)) throw new ErrorApi(403, "ORIGEN_NO_PERMITIDO", "Solicitud no permitida.");
 
       if (opciones.sesion !== "ninguna") usuario = await usuarioDe(req);
       if ((opciones.sesion ?? "requerida") === "requerida" && !usuario) {

@@ -14,6 +14,8 @@ export const GET = ruta({ sesion: "opcional" }, async ({ usuario }) => {
        join asientos a on a.id = e.asiento_id
        join graderias g on g.id = a.graderia_id
       where r.estado = 'activa'
+        -- la que otra persona está pagando ahora no se muestra
+        and (r.retenida_hasta is null or r.retenida_hasta < now() or r.retenida_por = $1)
       order by r.creado_en desc
       limit 200`,
     [usuario?.id ?? null],

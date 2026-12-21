@@ -2,6 +2,7 @@ import { api } from "@repo/auth";
 import type { Reventa } from "../../../../../packages/types/reventa";
 import type { Graderia } from "../../../../../packages/types/graderia";
 import type { EventoId } from "../../../../../packages/types/evento";
+import type { CobroQR } from "../compra/compra";
 
 // El mercado de reventa vive en el servidor: él comprueba que la entrada sea
 // de quien la publica, que el precio no supere el original, y al venderse
@@ -58,8 +59,14 @@ export async function cancelarReventa(id: string): Promise<void> {
   await api("DELETE", `/api/reventas/${id}`);
 }
 
-// Compra una publicación. Igual que la compra normal, por ahora el pago solo
-// se puede confirmar en modo de prueba.
+// Aparta la publicación 10 minutos para esta persona y devuelve el QR del banco
+// (o, en modo de prueba, `modo: "simulado"`).
+export async function iniciarPagoReventa(id: string): Promise<CobroQR> {
+  const { cobro } = await api<{ cobro: CobroQR }>("POST", `/api/reventas/${id}/cobro`);
+  return cobro;
+}
+
+// SOLO PRUEBAS: compra con pago simulado (el servidor la rechaza con el banco conectado).
 export async function comprarReventa(id: string): Promise<void> {
   await api("POST", `/api/reventas/${id}/comprar`);
 }

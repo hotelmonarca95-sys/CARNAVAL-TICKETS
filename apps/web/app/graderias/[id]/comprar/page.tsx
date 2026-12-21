@@ -10,7 +10,14 @@ import {
   limpiarCarrito,
   type Carrito,
 } from "../../../lib/compra/carrito";
-import { registrarCompra, confirmarCompra } from "../../../lib/compra/compra";
+import {
+  registrarCompra,
+  confirmarCompra,
+  completarCompra,
+  estadoPago,
+  iniciarPago,
+  type CobroQR,
+} from "../../../lib/compra/compra";
 import QRImagen from "../../../components/QRImagen";
 import { useGraderias } from "../../../lib/hooks/useGraderia";
 import type { Compra } from "../../../../../../packages/types/compra";
@@ -42,6 +49,7 @@ export default function ComprarPage() {
   const [paso, setPaso] = useState<Paso>("cargando");
   const [compra, setCompra] = useState<Compra | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [cobro, setCobro] = useState<CobroQR | null>(null);
 
   // Datos del dueño de la gradería (propietario/contacto): el carrito solo
   // guarda id+nombre de la gradería, así que se buscan acá con el mismo
@@ -99,6 +107,8 @@ export default function ComprarPage() {
       });
 
       setCompra(nuevaCompra);
+      // QR del banco por el total exacto (o modo de prueba sin banco).
+      setCobro(await iniciarPago(nuevaCompra.id));
       setPaso("esperando-pago");
     } catch (e) {
       setAviso(e instanceof Error ? e.message : "No se pudo apartar los asientos. Intenta de nuevo.");
@@ -122,6 +132,42 @@ export default function ComprarPage() {
       setPaso("esperando-pago");
     }
   }
+
+  // Mientras se muestra el QR del banco, se pregunta cada 3 segundos si ya se
+  // pagó. Quien confirma es el servidor, consultando al banco.
+  useEffect(() => {
+    if (paso !== "esperando-pago" || !cobro || cobro.modo !== "baneco" || !compra) return;
+    let vigente = true;
+    const reloj = window.setInterval(async () => {
+      try {
+        const estado = await estadoPago(cobro.cobroId);
+        if (!vigente) return;
+        if (estado === "pagado") {
+          vigente = false;
+          window.clearInterval(reloj);
+          setCompra(await completarCompra(compra));
+          limpiarCarrito();
+          setPaso("confirmada");
+        } else if (estado === "reembolsar") {
+          vigente = false;
+          window.clearInterval(reloj);
+          setAviso(
+            "Recibimos tu pago, pero el tiempo para pagar se había acabado y los asientos ya no estaban apartados. Te devolveremos el dinero; escríbenos si no lo recibes.",
+          );
+        } else if (estado === "vencido" || estado === "anulado") {
+          vigente = false;
+          window.clearInterval(reloj);
+          setAviso("El tiempo para pagar se acabó. Vuelve a elegir tus asientos.");
+        }
+      } catch {
+        // sin conexión por un momento: se vuelve a intentar en 3 segundos
+      }
+    }, 3000);
+    return () => {
+      vigente = false;
+      window.clearInterval(reloj);
+    };
+  }, [paso, cobro, compra]);
 
   if (paso === "cargando" || !carrito || !user) {
     return (
@@ -267,22 +313,52 @@ export default function ComprarPage() {
             Escanea el código con tu app de pagos para completar la compra
           </p>
 
-          <QRImagen
-            datos={compra.codigoQR}
-            size={220}
-            alt="Código QR de pago"
-            className="rounded-2xl border border-brand-100"
-          />
+          {cobro?.modo === "baneco" && cobro.qrImagen ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={`data:image/png;base64,${cobro.qrImagen}`}
+                alt="Código QR de pago"
+                className="rounded-2xl border border-brand-100"
+                width={220}
+                height={220}
+              />
+              <a
+                href={`data:image/png;base64,${cobro.qrImagen}`}
+                download="pago-carnaval-tickets.png"
+                className="text-[13px] font-semibold text-brand-600 underline underline-offset-2"
+              >
+                Guardar QR para pagar desde este celular
+              </a>
+            </>
+          ) : (
+            <QRImagen
+              datos={compra.codigoQR}
+              size={220}
+              alt="Código QR de pago"
+              className="rounded-2xl border border-brand-100"
+            />
+          )}
 
           <p className="font-mono text-[13px] text-ink-muted">
-            {compra.codigoQR}
+            {cobro?.modo === "baneco"
+              ? `Válido hasta las ${new Date(cobro.venceEn).toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" })}`
+              : compra.codigoQR}
           </p>
           <p className="font-mono text-[20px] font-bold text-brand-900">
-            Bs {compra.total.toFixed(2)}
+            Bs {(cobro?.monto ?? compra.total).toFixed(2)}
           </p>
 
           {aviso && <p className="text-sm font-semibold text-red-700">{aviso}</p>}
 
+          {cobro?.modo === "baneco" ? (
+            !aviso && (
+              <p className="flex items-center gap-2 text-[14px] text-ink-muted">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-brand-600" />
+                Esperando tu pago… esta página se actualiza sola.
+              </p>
+            )
+          ) : (
           <motion.button
             onClick={handleConfirmarPago}
             whileHover={{ y: -2 }}
@@ -292,6 +368,7 @@ export default function ComprarPage() {
           >
             Simular pago confirmado
           </motion.button>
+          )}
         </div>
       )}
 

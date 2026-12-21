@@ -12,6 +12,7 @@ cd apps/web
 cp .env.example .env.local                             # y completa los valores
 psql "$DATABASE_URL" -f db/migrations/0001_esquema.sql
 psql "$DATABASE_URL" -f db/migrations/0002_funciones.sql
+psql "$DATABASE_URL" -f db/migrations/0003_cobros_qr.sql
 psql "$DATABASE_URL" -f db/seed/graderias.sql          # 364 graderías, 202.266 asientos (2 eventos)
 CT_PASSWORD='una-clave-larga' node db/crear-usuario.mjs admin admin@midominio.com "Administrador" admin
 bun run dev
@@ -29,16 +30,41 @@ bun run dev
 | `GET /api/graderias/:id/asientos?evento=` | cualquiera | Estado y precio de cada asiento (cacheable) |
 | `POST /api/ordenes` | con sesión | Aparta 1 a 10 asientos por 10 minutos |
 | `DELETE /api/ordenes/:id` | dueño de la orden | Cancela y suelta los asientos |
-| `POST /api/ordenes/:id/pagar` | dueño de la orden | Pago simulado, solo con `PAGOS_SIMULADOS=1` |
+| `POST /api/ordenes/:id/cobro` | dueño de la orden | Genera (o devuelve) el QR del banco por el total |
+| `GET /api/cobros/:id` | dueño del cobro | ¿Ya se pagó? Consulta al banco como mucho cada 4 s |
+| `POST /api/reventas/:id/cobro` | con sesión | Aparta la reventa 10 min y genera su QR |
+| `POST /api/pagos/baneco/notificacion?clave=…` | el banco | Aviso de pago: solo dispara una consulta al banco |
+| `POST /api/ordenes/:id/pagar` | dueño de la orden | Pago simulado, solo con `PAGOS_SIMULADOS=1` y sin banco |
 | `GET /api/entradas` | con sesión | Mis entradas con su QR firmado |
 | `POST /api/verificar` | dueño de la gradería o admin | Valida un QR y lo marca usado |
 | `GET /api/reventas` | cualquiera | Mercado, sin datos del vendedor |
 | `POST /api/reventas`, `DELETE /api/reventas/:id` | titular | Publica o retira una entrada |
-| `POST /api/reventas/:id/comprar` | con sesión | Compra simulada, solo con `PAGOS_SIMULADOS=1` |
+| `POST /api/reventas/:id/comprar` | con sesión | Compra simulada, solo con `PAGOS_SIMULADOS=1` y sin banco |
 | `GET/POST /api/admin/asignaciones` | admin | Asigna graderías a dueños |
-| `GET /api/cron/liberar` | tarea programada | Suelta asientos de compras no pagadas |
+| `GET /api/cron/liberar` | tarea programada | Consulta cobros pendientes, vence y anula QR en el banco, suelta asientos |
 
 Los errores responden `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `codigo` es estable.
+
+## Pagos con QR (Banco Económico, QR Connect v1.4.0)
+
+- **Cómo cobra:** al pagar, el servidor pide al banco un QR de **un solo uso y monto fijo** por el
+  total exacto, a la cuenta de `BANECO_CUENTA`. El QR vence con la compra (10 minutos).
+- **Quién confirma:** solo el servidor, y solo con lo que responde la API del banco a una consulta
+  nuestra (`statusQR`). El aviso del banco (`notifyPaymentQR`) no trae firma: se usa únicamente como
+  señal para ir a consultar. Ni el aviso ni el navegador pueden marcar algo como pagado.
+- **Cuándo se consulta:** la pantalla de pago pregunta cada 3 s (el servidor consulta al banco como
+  mucho cada 4 s por cobro); el aviso del banco dispara una consulta inmediata; la tarea programada
+  revisa los pendientes cada minuto y concilia con los pagos del día cada 10 minutos.
+- **Si algo sale mal:** pago tardío, monto distinto o reventa que ya no estaba → el cobro queda en
+  `reembolsar` y en la auditoría (`cobro_para_reembolsar`, `pago_monto_distinto`). **La devolución
+  todavía es manual.**
+- **Cifrado:** AES-256-CBC con la llave de 32 caracteres, vector aleatorio de 16 bytes delante, en
+  base64 (verificado con el ejemplo del documento). Se cifra en nuestro servidor; no se usa la API de
+  cifrado del banco porque recibe la llave en la dirección.
+- **Reventa:** el dinero entra a la cuenta de la empresa. **Pagarle al vendedor todavía es manual.**
+- **Falta confirmar con el banco** en la certificación: largo máximo de `transactionId` (usamos 32
+  caracteres), si `dueDate` debe ser hoy, y registrar la dirección de aviso.
+- **Tarea programada:** `/api/cron/liberar` debe correr **cada minuto** con `CRON_SECRET`.
 
 ## Pruebas
 
@@ -48,10 +74,11 @@ Ninguna de estas pruebas debe correr contra la base de producción: crean usuari
 |---|---|---|
 | `db/pruebas/api.test.mjs` | `BASE=… DATABASE_URL=… node db/pruebas/api.test.mjs` | 54 casos: sesión, compra, QR, puerta, reventa, permisos, 60 personas por el mismo asiento |
 | `db/pruebas/api-seguridad.test.mjs` | igual, más `CRON_SECRET=…` | 66 casos: sesiones falsas o vencidas, inyección, otro sitio web, límites, datos de otra persona, carreras en reventa, vencimientos y pago tardío, cabeceras |
+| `db/pruebas/pagos-qr.test.mjs` | con `db/pruebas/banco-simulado.mjs` corriendo y el servidor apuntando a él (ver encabezados) | 42 casos: QR por el monto exacto, pago detectado sin aviso y con aviso, avisos falsos, monto distinto, vencimientos y anulación, pago tardío, reventa apartada, banco caído, token vencido, pestañas simultáneas |
 | `db/pruebas/google.test.ts` | `bun run db/pruebas/google.test.ts` | 10 tokens de Google falsificados o vencidos |
 | `db/pruebas/carga/*.sql` + `*.pgbench` | ver el encabezado de `preparar.sql` | 200 compradores simultáneos sobre la base, reglas después, vencimientos |
 | `db/pruebas/carga/web.mjs` | `BASE=… DATABASE_URL=… PERSONAS=1500 node …` | plano bajo carga, 1.500 compras a la vez, 150 ingresos a la vez |
-| `db/pruebas/navegador/*.py` | Playwright (`B=… DBN=… python3 …`) | recorrido completo en computadora (24) y en celular (17) |
+| `db/pruebas/navegador/*.py` | Playwright (`B=… DBN=… python3 …`) | recorrido completo en computadora (24), en celular (17) y pago con QR del banco simulado (12) |
 
 Los servidores de prueba deben correr con `PAGOS_SIMULADOS=1`. El plano de asientos se comparte
 1 segundo entre visitas simultáneas, así que una prueba que compra y enseguida mira el plano debe

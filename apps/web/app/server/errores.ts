@@ -28,6 +28,11 @@ const TABLA: Record<string, [number, string]> = {
   REVENTA_NO_ENCONTRADA: [404, "No encontramos esa publicación."],
   GRADERIA_NO_ENCONTRADA: [404, "No encontramos esa gradería."],
   USUARIO_NO_ENCONTRADO: [404, "No encontramos ese usuario."],
+  ORDEN_VENCIDA: [409, "El tiempo para pagar se acabó. Elige tus asientos de nuevo."],
+  REVENTA_NO_DISPONIBLE: [409, "Esa entrada ya no está disponible."],
+  REVENTA_APARTADA: [409, "Otra persona está pagando esa entrada ahora. Intenta en unos minutos."],
+  ES_TU_PROPIA_REVENTA: [409, "No puedes comprar tu propia entrada."],
+  COBRO_NO_ENCONTRADO: [404, "No encontramos ese pago."],
 };
 
 export function aErrorApi(e: unknown): ErrorApi {

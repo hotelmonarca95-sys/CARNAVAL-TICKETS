@@ -108,19 +108,47 @@ export async function cancelarCompra(id: string): Promise<void> {
   olvidarClaveDeIntento();
 }
 
-// Pide al servidor confirmar el pago. Mientras no haya banco conectado solo
-// funciona en modo de prueba; en producción el servidor responde que los
-// pagos no están habilitados y la compra sigue pendiente.
-export async function confirmarCompra(compra: Compra): Promise<Compra> {
-  await api("POST", `/api/ordenes/${compra.id}/pagar`);
+// Cobro con QR de una compra apartada. Con el banco conectado (`modo: "baneco"`)
+// trae la imagen del QR que hay que pagar; en modo de prueba (`"simulado"`) no
+// hay QR real y la pantalla ofrece el botón de pago simulado.
+export type CobroQR = {
+  cobroId: string;
+  modo: "baneco" | "simulado";
+  monto: number;
+  venceEn: string;
+  qrImagen: string | null;
+};
+
+export type EstadoCobro = "creado" | "pagado" | "vencido" | "anulado" | "reembolsar";
+
+export async function iniciarPago(compraId: string): Promise<CobroQR> {
+  const { cobro } = await api<{ cobro: CobroQR }>("POST", `/api/ordenes/${compraId}/cobro`);
+  return cobro;
+}
+
+// El servidor le pregunta al banco si el QR ya se pagó (como mucho cada 4 s).
+export async function estadoPago(cobroId: string): Promise<EstadoCobro> {
+  const { cobro } = await api<{ cobro: { estado: EstadoCobro } }>("GET", `/api/cobros/${cobroId}`);
+  return cobro.estado;
+}
+
+// Con el pago ya confirmado por el servidor, completa la compra con el QR de
+// entrada que firmó el servidor.
+export async function completarCompra(compra: Compra): Promise<Compra> {
   olvidarClaveDeIntento();
-  // El QR de cada asiento lo firma el servidor: se leen las entradas recién emitidas.
   const mias = await getMisCompras();
   const numeros = new Set(compra.asientos.map((a) => a.numero));
   const emitidas = mias.filter(
     (c) => c.graderiaId === compra.graderiaId && c.eventoId === compra.eventoId && numeros.has(c.asientos[0]?.numero ?? ""),
   );
   return { ...compra, estado: "confirmada", codigoQR: emitidas[0]?.codigoQR ?? compra.codigoQR };
+}
+
+// SOLO PRUEBAS: pago simulado. El servidor lo rechaza si el banco está conectado
+// o si los pagos simulados están apagados.
+export async function confirmarCompra(compra: Compra): Promise<Compra> {
+  await api("POST", `/api/ordenes/${compra.id}/pagar`);
+  return completarCompra(compra);
 }
 
 // Entradas del usuario que tiene la sesión abierta (el servidor decide quién

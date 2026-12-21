@@ -5,7 +5,8 @@ import Link from "next/link";
 import { motion } from "motion/react";
 import { cargarSesion, type User } from "@repo/auth";
 import MotionLink from "../components/anime/MotionLink";
-import { listarReventasActivas, comprarReventa, type ReventaPublicada } from "../lib/reventa/reventa";
+import { listarReventasActivas, comprarReventa, iniciarPagoReventa, type ReventaPublicada } from "../lib/reventa/reventa";
+import { estadoPago, type CobroQR } from "../lib/compra/compra";
 import type { Reventa } from "../../../../packages/types/reventa";
 import { nombreEvento } from "../../../../packages/types/evento";
 
@@ -15,6 +16,7 @@ export default function ReventaPage() {
   const [checked, setChecked] = useState(false);
   const [seleccionada, setSeleccionada] = useState<ReventaPublicada | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  const [cobro, setCobro] = useState<CobroQR | null>(null);
   const [comprando, setComprando] = useState(false);
 
   useEffect(() => {
@@ -46,20 +48,64 @@ export default function ReventaPage() {
     setSeleccionada(reventa);
   }
 
+  function cerrarCompra() {
+    setSeleccionada(null);
+    setCobro(null);
+  }
+
+  async function terminar(mensaje: string) {
+    setAviso(mensaje);
+    cerrarCompra();
+    setReventas(await listarReventasActivas().catch(() => reventas));
+    setComprando(false);
+  }
+
   async function confirmarCompra() {
     if (!user || !seleccionada) return;
     setComprando(true);
     try {
-      // El servidor pasa la entrada a este usuario y anula el QR del vendedor.
+      // El servidor aparta la entrada 10 minutos para esta persona y pide el QR al banco.
+      const nuevo = await iniciarPagoReventa(seleccionada.id);
+      if (nuevo.modo === "baneco") {
+        setCobro(nuevo);
+        setComprando(false);
+        return;
+      }
+      // Modo de prueba sin banco: pago simulado.
       await comprarReventa(seleccionada.id);
-      setAviso("¡Listo! La entrada ya es tuya: la encontrás en Mis entradas con su nuevo código QR.");
+      await terminar("¡Listo! La entrada ya es tuya: la encontrás en Mis entradas con su nuevo código QR.");
     } catch (e) {
-      setAviso(e instanceof Error ? e.message : "No se pudo completar la compra.");
+      await terminar(e instanceof Error ? e.message : "No se pudo completar la compra.");
     }
-    setSeleccionada(null);
-    setReventas(await listarReventasActivas().catch(() => reventas));
-    setComprando(false);
   }
+
+  // Con el QR en pantalla, se pregunta cada 3 s si ya se pagó (el servidor consulta al banco).
+  useEffect(() => {
+    if (!cobro) return;
+    let vigente = true;
+    const reloj = window.setInterval(async () => {
+      try {
+        const estado = await estadoPago(cobro.cobroId);
+        if (!vigente || estado === "creado") return;
+        vigente = false;
+        window.clearInterval(reloj);
+        if (estado === "pagado") {
+          await terminar("¡Listo! La entrada ya es tuya: la encontrás en Mis entradas con su nuevo código QR.");
+        } else if (estado === "reembolsar") {
+          await terminar("Recibimos tu pago, pero la entrada ya no estaba disponible. Te devolveremos el dinero; escríbenos si no lo recibes.");
+        } else {
+          await terminar("El tiempo para pagar se acabó. La entrada volvió al mercado.");
+        }
+      } catch {
+        // sin conexión por un momento: se reintenta
+      }
+    }, 3000);
+    return () => {
+      vigente = false;
+      window.clearInterval(reloj);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cobro]);
 
   if (!checked)
     return (
@@ -127,7 +173,8 @@ export default function ReventaPage() {
         <ConfirmacionCompra
           reventa={seleccionada}
           loading={comprando}
-          onClose={() => setSeleccionada(null)}
+          cobro={cobro}
+          onClose={cerrarCompra}
           onConfirm={confirmarCompra}
         />
       )}
@@ -205,11 +252,13 @@ function ConfirmacionCompra({
   loading,
   onClose,
   onConfirm,
+  cobro,
 }: {
   reventa: Reventa;
   loading: boolean;
   onClose: () => void;
   onConfirm: () => void;
+  cobro: CobroQR | null;
 }) {
   return (
     <div
@@ -219,7 +268,7 @@ function ConfirmacionCompra({
     >
       <div className="w-full max-w-md rounded-[24px] bg-white p-6 shadow-2xl">
         <p className="text-xs font-bold uppercase tracking-widest text-brand-600">
-          Confirmar compra simulada
+          {cobro ? "Paga con QR" : "Confirmar compra"}
         </p>
         <h2 className="mt-2 text-xl font-extrabold text-brand-900">
           Fila {reventa.asientoFila} · Asiento {reventa.asientoNumero}
@@ -236,18 +285,44 @@ function ConfirmacionCompra({
             <span>Bs {reventa.precio.toFixed(2)}</span>
           </div>
         </div>
+        {cobro?.qrImagen ? (
+          <div className="mt-5 flex flex-col items-center gap-3 text-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={`data:image/png;base64,${cobro.qrImagen}`}
+              alt="Código QR de pago"
+              className="rounded-2xl border border-brand-100"
+              width={200}
+              height={200}
+            />
+            <a
+              href={`data:image/png;base64,${cobro.qrImagen}`}
+              download="pago-reventa-carnaval-tickets.png"
+              className="text-[13px] font-semibold text-brand-600 underline underline-offset-2"
+            >
+              Guardar QR para pagar desde este celular
+            </a>
+            <p className="flex items-center gap-2 text-xs text-ink-muted">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-brand-600" />
+              Apartada para ti hasta las{" "}
+              {new Date(cobro.venceEn).toLocaleTimeString("es-BO", { hour: "2-digit", minute: "2-digit" })} · Esperando tu pago…
+            </p>
+          </div>
+        ) : (
         <p className="mt-4 text-xs leading-relaxed text-ink-subtle">
           Al confirmar, la entrada pasa a “Mis entradas” con un código QR
           nuevo. El código del vendedor deja de servir.
         </p>
+        )}
         <div className="mt-6 flex gap-3">
           <button
             onClick={onClose}
             disabled={loading}
             className="flex-1 rounded-full border border-brand-300 py-3 font-semibold text-ink-muted"
           >
-            Cancelar
+            {cobro ? "Cerrar" : "Cancelar"}
           </button>
+          {!cobro && (
           <motion.button
             onClick={onConfirm}
             disabled={loading}
@@ -258,6 +333,7 @@ function ConfirmacionCompra({
           >
             {loading ? "Procesando…" : "Confirmar compra"}
           </motion.button>
+          )}
         </div>
       </div>
     </div>
