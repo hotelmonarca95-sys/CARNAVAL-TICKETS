@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
-import { getCurrentUser, setDemoRole, type User, type UserRole } from "@repo/auth";
+import { getCurrentUser, logout, type User, type UserRole } from "@repo/auth";
 
 // La fuente de titulares (--font-display, Bebas Neue) se carga una sola vez
 // en apps/web/app/layout.tsx y queda disponible acá vía CSS variable — antes
@@ -75,12 +75,16 @@ export default function Header({ variant }: HeaderProps) {
     : ROUTES_WITH_HERO.includes(pathname);
 
   const links = getLinks(user?.role);
-  function handleDemoRoleChange(role: UserRole) {
-    const demoUser = setDemoRole(role);
-    setUser(demoUser);
+  async function handleSalir() {
     setMobileOpen(false);
-    router.push(role === "admin" ? "/dashboard" : role === "duenioGrad" ? "/panel-graderia" : "/graderias");
+    try {
+      await logout();
+    } finally {
+      setUser(null);
+      router.push("/");
+    }
   }
+  const loginHref = pathname === "/" || pathname === "/login" ? "/login" : `/login?redirect=${encodeURIComponent(pathname)}`;
 
   // Estado inicial transparente sobre el hero; a partir de un pequeño scroll
   // pasa a vidrio oscuro. `passive: true` porque solo lee scrollY, nunca lo
@@ -169,7 +173,7 @@ export default function Header({ variant }: HeaderProps) {
           </Link>
 
           {/* Nav — desktop */}
-          <nav className="hidden items-center gap-1 text-[15px] lg:flex">
+          <nav className="hidden min-w-0 items-center gap-1 overflow-hidden text-[15px] lg:flex">
             {links.map(({ label, href }) => {
               const active = esActivo(pathname, href);
               return (
@@ -194,28 +198,37 @@ export default function Header({ variant }: HeaderProps) {
             })}
           </nav>
 
-          {/* Lado derecho — desktop */}
-          <div className="hidden lg:flex">
-            <label className="flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-4 py-2 text-sm font-semibold text-white">
-              <span className="text-white/60">Demo</span>
-              <select
-                aria-label="Cambiar perfil de demostración"
-                value={user?.role ?? "cliente"}
-                onChange={(event) => handleDemoRoleChange(event.target.value as UserRole)}
-                className="max-w-40 cursor-pointer bg-transparent text-white outline-none [&>option]:bg-[#0C0908]"
+          {/* Lado derecho — desktop. shrink-0: con muchos enlaces (menú del
+              dueño) el que cede es el menú, nunca el botón de salir. */}
+          <div className="hidden shrink-0 lg:flex">
+            {user ? (
+              <div className="flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-4 py-2 text-sm font-semibold text-white">
+                <span className="max-w-28 truncate">{user.name}</span>
+                <button
+                  type="button"
+                  onClick={handleSalir}
+                  className={`cursor-pointer text-white/60 hover:text-white ${FOCUS_RING}`}
+                >
+                  Salir
+                </button>
+              </div>
+            ) : (
+              <Link
+                href={loginHref}
+                className={`flex items-center gap-2 rounded-full border border-white/20 bg-white/5 px-4 py-2 text-sm font-semibold text-white hover:bg-white/10 ${FOCUS_RING}`}
               >
-                <option value="cliente">Cliente</option>
-                <option value="duenioGrad">Dueño</option>
-                <option value="admin">Administrador</option>
-              </select>
-            </label>
+                Ingresar
+              </Link>
+            )}
           </div>
 
           {/* Mobile: avatar (si hay sesión) + botón hamburguesa */}
           <div className="flex items-center gap-2 lg:hidden">
-            <span className="rounded-full border border-gold-500/40 px-2.5 py-1 text-[11px] font-bold text-gold-400">
-              DEMO · {user?.role === "admin" ? "ADMIN" : user?.role === "duenioGrad" ? "DUEÑO" : "CLIENTE"}
-            </span>
+            {user && (
+              <span className="max-w-28 truncate rounded-full border border-gold-500/40 px-2.5 py-1 text-[11px] font-bold text-gold-400">
+                {user.name.split(" ")[0]}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => setMobileOpen((v) => !v)}
@@ -263,19 +276,23 @@ export default function Header({ variant }: HeaderProps) {
         >
           <nav className="flex flex-col gap-2 px-6 py-4">
             {/* Usuario arriba de todo en mobile */}
-            <label className="mb-2 flex items-center justify-between rounded-2xl border border-gold-500/30 bg-white/5 p-4 text-sm font-semibold text-white">
-              <span>Cambiar perfil demo</span>
-              <select
-                aria-label="Cambiar perfil de demostración"
-                value={user?.role ?? "cliente"}
-                onChange={(event) => handleDemoRoleChange(event.target.value as UserRole)}
-                className="max-w-36 rounded-lg bg-[#0C0908] px-2 py-2 text-gold-400 outline-none"
+            {user ? (
+              <div className="mb-2 flex items-center justify-between rounded-2xl border border-gold-500/30 bg-white/5 p-4 text-sm font-semibold text-white">
+                <span className="min-w-0 truncate">{user.name}</span>
+                <button type="button" onClick={handleSalir} className="rounded-lg px-2 py-2 text-gold-400">
+                  Salir
+                </button>
+              </div>
+            ) : (
+              <Link
+                href={loginHref}
+                onClick={() => setMobileOpen(false)}
+                className="mb-2 flex items-center justify-between rounded-2xl border border-gold-500/30 bg-white/5 p-4 text-sm font-semibold text-white"
               >
-                <option value="cliente">Cliente</option>
-                <option value="duenioGrad">Dueño</option>
-                <option value="admin">Administrador</option>
-              </select>
-            </label>
+                <span>Ingresar o crear cuenta</span>
+                <span className="text-gold-400">→</span>
+              </Link>
+            )}
 
             {links.map(({ label, href }) => {
               const active = esActivo(pathname, href);

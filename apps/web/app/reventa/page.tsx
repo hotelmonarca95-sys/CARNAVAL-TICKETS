@@ -3,59 +3,65 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
-import { getCurrentUser, setDemoRole, type User } from "@repo/auth";
+import { cargarSesion, type User } from "@repo/auth";
 import MotionLink from "../components/anime/MotionLink";
-import { listarReventasActivas, comprarReventa } from "../lib/reventa/reventa";
-import { registrarCompraReventa } from "../lib/compra/compra";
+import { listarReventasActivas, comprarReventa, type ReventaPublicada } from "../lib/reventa/reventa";
 import type { Reventa } from "../../../../packages/types/reventa";
 import { nombreEvento } from "../../../../packages/types/evento";
 
 export default function ReventaPage() {
   const [user, setUser] = useState<User | null>(null);
-  const [reventas, setReventas] = useState<Reventa[]>([]);
+  const [reventas, setReventas] = useState<ReventaPublicada[]>([]);
   const [checked, setChecked] = useState(false);
-  const [seleccionada, setSeleccionada] = useState<Reventa | null>(null);
+  const [seleccionada, setSeleccionada] = useState<ReventaPublicada | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [comprando, setComprando] = useState(false);
 
   useEffect(() => {
-    const currentUser = getCurrentUser() ?? setDemoRole("cliente");
-    const userForPage = currentUser.role === "admin" ? setDemoRole("cliente") : currentUser;
-    setUser(userForPage);
-    setReventas(listarReventasActivas());
-    setChecked(true);
+    let vigente = true;
+    // El mercado se puede mirar sin cuenta; para comprar hay que ingresar.
+    // Primero se confirma la sesión para que el servidor marque cuáles
+    // publicaciones son del propio usuario.
+    (async () => {
+      const currentUser = await cargarSesion().catch(() => null);
+      const lista = await listarReventasActivas().catch(() => null);
+      if (!vigente) return;
+      setUser(currentUser);
+      if (lista) setReventas(lista);
+      else setAviso("No pudimos cargar el mercado de reventa. Intenta de nuevo en un momento.");
+      setChecked(true);
+    })();
+    return () => {
+      vigente = false;
+    };
   }, []);
 
-  function abrirCompra(reventa: Reventa) {
-    if (reventa.vendedorId !== user?.id) setSeleccionada(reventa);
+  function abrirCompra(reventa: ReventaPublicada) {
+    if (reventa.mia) return;
+    if (!user) {
+      window.location.assign(`/login?redirect=${encodeURIComponent("/reventa")}`);
+      return;
+    }
+    setAviso(null);
+    setSeleccionada(reventa);
   }
 
   async function confirmarCompra() {
     if (!user || !seleccionada) return;
     setComprando(true);
-    await new Promise((resolve) => setTimeout(resolve, 700));
-    const resultado = comprarReventa(seleccionada.id, user.id);
-    if (resultado) {
-      registrarCompraReventa({
-        userId: user.id,
-        graderiaId: resultado.graderiaId,
-        graderiaNombre: resultado.graderiaNombre,
-        zonaNombre: resultado.zonaNombre,
-        eventoId: resultado.eventoId,
-        asiento: {
-          id: resultado.asientoId,
-          fila: resultado.asientoFila,
-          numero: resultado.asientoNumero,
-          precio: resultado.precio,
-        },
-        total: resultado.precio,
-      });
-      setReventas(listarReventasActivas());
-      setSeleccionada(null);
+    try {
+      // El servidor pasa la entrada a este usuario y anula el QR del vendedor.
+      await comprarReventa(seleccionada.id);
+      setAviso("¡Listo! La entrada ya es tuya: la encontrás en Mis entradas con su nuevo código QR.");
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "No se pudo completar la compra.");
     }
+    setSeleccionada(null);
+    setReventas(await listarReventasActivas().catch(() => reventas));
     setComprando(false);
   }
 
-  if (!checked || !user)
+  if (!checked)
     return (
       <main className="mx-auto flex min-h-[60vh] max-w-3xl items-center justify-center px-6">
         <p className="text-ink-muted">Cargando…</p>
@@ -87,6 +93,12 @@ export default function ReventaPage() {
         </div>
       </div>
 
+      {aviso && (
+        <p className="mt-6 rounded-[16px] border border-brand-200 bg-brand-50 px-5 py-3 text-sm font-semibold text-brand-900">
+          {aviso}
+        </p>
+      )}
+
       {reventas.length === 0 ? (
         <div className="mt-8 rounded-[20px] border border-brand-100 p-10 text-center shadow-sm">
           <p className="text-ink-muted">
@@ -105,7 +117,7 @@ export default function ReventaPage() {
             <TarjetaReventa
               key={reventa.id}
               reventa={reventa}
-              esPropia={reventa.vendedorId === user.id}
+              esPropia={reventa.mia}
               onBuy={() => abrirCompra(reventa)}
             />
           ))}
@@ -225,8 +237,8 @@ function ConfirmacionCompra({
           </div>
         </div>
         <p className="mt-4 text-xs leading-relaxed text-ink-subtle">
-          En esta demo, al confirmar se transferirá la entrada a “Mis entradas”
-          y se generará un QR simulado.
+          Al confirmar, la entrada pasa a “Mis entradas” con un código QR
+          nuevo. El código del vendedor deja de servir.
         </p>
         <div className="mt-6 flex gap-3">
           <button

@@ -40,7 +40,10 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [gsiScriptReady, setGsiScriptReady] = useState(false);
   const googleButtonRef = useRef<HTMLDivElement>(null);
-  const { login, loginWithGoogleIdToken, loading, error } = useAuth();
+  const [modo, setModo] = useState<'ingreso' | 'registro'>('ingreso');
+  const [nombre, setNombre] = useState('');
+  const [celular, setCelular] = useState('');
+  const { login, registrar, loginWithGoogleIdToken, loading, error, setError } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const redirectParam = searchParams.get('redirect');
@@ -48,8 +51,8 @@ function LoginForm() {
   // Ref para que el callback de Google siempre vea el redirectParam/router
   // actuales sin tener que reinicializar el botón en cada render.
   const handleCredentialRef = useRef<(idToken: string) => void>(() => {});
-  handleCredentialRef.current = (idToken: string) => {
-    const user = loginWithGoogleIdToken(idToken);
+  handleCredentialRef.current = async (idToken: string) => {
+    const user = await loginWithGoogleIdToken(idToken);
     if (!user) return;
     router.push(getRedirectForUser(user, redirectParam));
   };
@@ -74,16 +77,16 @@ function LoginForm() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const user = await login(email, password);
+    if (modo === 'registro' && password.length < 8) {
+      setError('La contraseña debe tener al menos 8 caracteres.');
+      return;
+    }
+    const user =
+      modo === 'registro'
+        ? await registrar({ nombre, email, password, celular })
+        : await login(email, password);
     if (!user) return;
 
-    router.push(getRedirectForUser(user, redirectParam));
-  }
-
-  // 🧪 SOLO DEV — borrar este bloque antes de producción
-  async function handleQuickLogin(quickEmail: string, quickPassword: string) {
-    const user = await login(quickEmail, quickPassword);
-    if (!user) return;
     router.push(getRedirectForUser(user, redirectParam));
   }
 
@@ -116,41 +119,6 @@ function LoginForm() {
         </Link>
       </div>
 
-      {/* Accesos de demostración: las sesiones y los datos viven en este navegador. */}
-      <div className="relative z-10 mx-auto mt-4 w-full max-w-[420px] px-4">
-        <div className="rounded-[16px] border border-gold-500/40 bg-white/5 p-4">
-          <p className="text-center text-[13px] font-bold uppercase tracking-wide text-gold-400">
-            Entrar en modo demostración
-          </p>
-          <p className="mb-3 mt-1 text-center text-[11px] leading-relaxed text-white/60">
-            Elige un perfil. No requiere Google ni base de datos; las compras de prueba solo se guardan en este navegador.
-          </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {[
-              { label: 'Admin', email: 'admin@tickest.com', password: 'admin123' },
-              { label: 'Dueño', email: 'conjunto@tickest.com', password: 'conjunto123' },
-              { label: 'Cliente', email: 'cliente@tickest.com', password: 'cliente123' },
-              { label: 'Cliente 2', email: 'cliente2@tickest.com', password: 'cliente123' },
-            ].map((quick) => (
-              <motion.button
-                key={quick.email}
-                type="button"
-                onClick={() => handleQuickLogin(quick.email, quick.password)}
-                disabled={loading}
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.96 }}
-                transition={{ type: 'spring', stiffness: 400, damping: 22 }}
-                className="flex min-h-16 flex-col items-start justify-center rounded-[10px] border border-white/10 bg-white/10 px-3 py-2 text-left transition-colors hover:bg-white/20 disabled:opacity-50"
-              >
-                <span className="text-[12px] font-semibold text-white">Ingresar como {quick.label}</span>
-                <span className="mt-0.5 break-all text-[10px] text-white/65">{quick.email}</span>
-                <span className="text-[10px] text-gold-400">Clave: {quick.password}</span>
-              </motion.button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       {/* Card */}
       <div className="relative z-10 flex min-h-[calc(100vh-80px)] items-center justify-center px-4 py-0.5">
         <FadeIn direction="up" delay={80} className="w-full max-w-[420px]">
@@ -169,7 +137,9 @@ function LoginForm() {
 
             <h1 className="font-display text-center text-5xl uppercase text-white">Bienvenido</h1>
             <p className="mt-1.5 text-center text-[15px] text-white/60">
-              Ingresa para gestionar tus entradas del Carnaval
+              {modo === 'registro'
+                ? 'Crea tu cuenta para comprar tus entradas del Carnaval'
+                : 'Ingresa para gestionar tus entradas del Carnaval'}
             </p>
 
             {/* Separador de colores */}
@@ -182,13 +152,54 @@ function LoginForm() {
             {/* Formulario */}
             <form onSubmit={handleSubmit} className="mt-7 space-y-4">
 
+              {modo === 'registro' && (
+                <>
+                  <div>
+                    <label className="mb-1.5 block text-[13px] font-medium text-white/70">
+                      Nombre completo
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      autoComplete="name"
+                      value={nombre}
+                      onChange={(e) => setNombre(e.target.value)}
+                      placeholder="Tu nombre"
+                      className="w-full rounded-[12px] border border-white/15 bg-white/10 px-4 py-3
+                                 text-[15px] text-white placeholder-white/30 outline-none
+                                 transition focus:border-brand-600 focus:ring-2 focus:ring-brand-600/30"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[13px] font-medium text-white/70">
+                      Celular (opcional)
+                    </label>
+                    <input
+                      type="tel"
+                      autoComplete="tel"
+                      pattern="\+?[0-9 ]{7,20}"
+                      value={celular}
+                      onChange={(e) => setCelular(e.target.value)}
+                      placeholder="70000000"
+                      className="w-full rounded-[12px] border border-white/15 bg-white/10 px-4 py-3
+                                 text-[15px] text-white placeholder-white/30 outline-none
+                                 transition focus:border-brand-600 focus:ring-2 focus:ring-brand-600/30"
+                    />
+                  </div>
+                </>
+              )}
+
               {/* Email */}
               <div>
                 <label className="mb-1.5 block text-[13px] font-medium text-white/70">
                   Correo electrónico
                 </label>
                 <input
-                  type="email"
+                  type={modo === 'registro' ? 'email' : 'text'}
+                  required
+                  autoComplete={modo === 'registro' ? 'email' : 'username'}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="tu@email.com"
@@ -206,6 +217,8 @@ function LoginForm() {
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete={modo === 'registro' ? 'new-password' : 'current-password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
@@ -258,10 +271,24 @@ function LoginForm() {
                       <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
                       <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
                     </svg>
-                    Ingresando…
+                    {modo === 'registro' ? 'Creando cuenta…' : 'Ingresando…'}
                   </>
-                ) : 'Ingresar'}
+                ) : modo === 'registro' ? 'Crear cuenta' : 'Ingresar'}
               </motion.button>
+
+              <p className="text-center text-[13px] text-white/60">
+                {modo === 'registro' ? '¿Ya tienes cuenta?' : '¿No tienes cuenta?'}{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setModo(modo === 'registro' ? 'ingreso' : 'registro');
+                  }}
+                  className="font-semibold text-gold-400 underline-offset-2 hover:underline"
+                >
+                  {modo === 'registro' ? 'Ingresar' : 'Crear cuenta'}
+                </button>
+              </p>
 
               {/* Separador */}
               <div className="flex items-center gap-3 pt-1">
@@ -274,9 +301,8 @@ function LoginForm() {
               {GOOGLE_CLIENT_ID ? (
                 <div className="flex justify-center [&>div]:w-full!" ref={googleButtonRef} />
               ) : (
-                <p className="rounded-[12px] border border-dashed border-yellow-500/40 bg-yellow-500/5 px-4 py-3 text-center text-[12px] text-yellow-500/80">
-                  Falta configurar <code>NEXT_PUBLIC_GOOGLE_CLIENT_ID</code> en{' '}
-                  <code>apps/web/.env.local</code> para activar el login real con Google.
+                <p className="rounded-[12px] border border-dashed border-white/15 px-4 py-3 text-center text-[12px] text-white/45">
+                  El ingreso con Google estará disponible pronto.
                 </p>
               )}
             </form>

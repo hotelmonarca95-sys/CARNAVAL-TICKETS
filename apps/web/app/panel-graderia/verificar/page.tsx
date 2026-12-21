@@ -1,15 +1,30 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { setDemoRole } from "@repo/auth";
+import { api, requerirSesion } from "@repo/auth";
 import jsQR from "jsqr";
-import { decodificarTicketQR, type TicketQR } from "../../lib/compra/ticket-qr";
+import { nombreEvento, type EventoId } from "../../../../../packages/types/evento";
+
+// Respuesta del servidor al escanear una entrada.
+type Verificacion =
+  | { valido: true; fila: string; numero: string; zona: string; evento: string; graderia: string; titular: string }
+  | { valido: false; motivo: string };
+
+const MOTIVOS: Record<string, string> = {
+  QR_INVALIDO: "Ese código no es una entrada válida de Carnaval Tickets.",
+  QR_ANULADO_POR_REVENTA: "Este código fue anulado: la entrada se revendió y ahora tiene otro QR.",
+  ES_DE_OTRA_GRADERIA: "Esta entrada es de otra gradería, no de una que administrás.",
+  ES_PARA_OTRO_EVENTO: "Esta entrada es para otro evento.",
+  YA_USADA: "Esta entrada ya fue usada para ingresar.",
+  ESTA_EN_REVENTA: "Esta entrada está publicada en reventa y no sirve para ingresar.",
+};
 
 export default function VerificarEntradaPage() {
   const [checked, setChecked] = useState(false);
   const [escaneando, setEscaneando] = useState(false);
   const [error, setError] = useState("");
-  const [resultado, setResultado] = useState<TicketQR | null>(null);
+  const [resultado, setResultado] = useState<Extract<Verificacion, { valido: true }> | null>(null);
+  const verificando = useRef(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -17,9 +32,33 @@ export default function VerificarEntradaPage() {
   const frameRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setDemoRole("duenioGrad");
-    setChecked(true);
+    let vigente = true;
+    requerirSesion(["duenioGrad", "admin"]).then((user) => {
+      if (vigente && user) setChecked(true);
+    });
+    return () => {
+      vigente = false;
+    };
   }, []);
+
+  // El servidor decide si la entrada vale (firma, gradería, evento, que no se
+  // haya usado) y en la misma operación la marca como usada.
+  async function verificar(codigo: string) {
+    verificando.current = true;
+    try {
+      const r = await api<Verificacion>("POST", "/api/verificar", { codigo });
+      if (r.valido) {
+        setResultado(r);
+        setError("");
+      } else {
+        setError(MOTIVOS[r.motivo] ?? "Entrada no válida.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudo verificar la entrada.");
+    } finally {
+      verificando.current = false;
+    }
+  }
 
   function detener() {
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
@@ -49,15 +88,11 @@ export default function VerificarEntradaPage() {
     const imagen = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const codigo = jsQR(imagen.data, imagen.width, imagen.height);
 
-    if (codigo) {
-      const ticket = decodificarTicketQR(codigo.data);
-      if (ticket) {
-        setResultado(ticket);
-        setError("");
-        detener();
-        return;
-      }
-      setError("Ese código QR no corresponde a una entrada de Tickest.");
+    if (codigo && codigo.data && !verificando.current) {
+      detener();
+      if (codigo.data.length > 120) setError(MOTIVOS.QR_INVALIDO!);
+      else void verificar(codigo.data);
+      return;
     }
 
     frameRef.current = requestAnimationFrame(tick);
@@ -128,9 +163,8 @@ export default function VerificarEntradaPage() {
           </p>
           <h1 className="font-display mt-3 text-4xl uppercase sm:text-5xl">Verificar entrada</h1>
           <p className="mt-2 text-white/70">
-            Escaneá el QR de la entrada de un cliente. Los datos se leen directo del código, sin
-            buscar nada en una base de datos — funciona desde cualquier dispositivo, no solo el que
-            hizo la compra.
+            Escaneá el QR de la entrada de un cliente. El sistema comprueba que sea auténtica y de
+            tu gradería, y la marca como usada: el mismo código no entra dos veces.
           </p>
         </div>
       </section>
@@ -169,23 +203,14 @@ export default function VerificarEntradaPage() {
           </div>
         ) : (
           <div className="rounded-[22px] border border-green-200 bg-green-50 p-6">
-            <p className="text-lg font-extrabold text-green-700">✓ Asiento vendido</p>
+            <p className="text-lg font-extrabold text-green-700">✓ Entrada válida</p>
             <div className="mt-4 space-y-2 text-sm">
-              <Info titulo="Gradería" valor={resultado.graderiaNombre} />
-              <Info titulo="Zona" valor={resultado.zonaNombre} />
+              <Info titulo="Gradería" valor={resultado.graderia} />
+              <Info titulo="Zona" valor={resultado.zona} />
               <Info titulo="Fila · Asiento" valor={`Fila ${resultado.fila} · Asiento ${resultado.numero}`} />
-              <Info titulo="Comprador" valor={resultado.compradorNombre} />
-              <Info titulo="Precio pagado" valor={`Bs ${resultado.precio.toFixed(2)}`} />
-              <Info
-                titulo="Estado de la compra"
-                valor={
-                  resultado.estado === "confirmada"
-                    ? "Confirmada"
-                    : resultado.estado === "pendiente"
-                      ? "Pendiente"
-                      : "Cancelada"
-                }
-              />
+              <Info titulo="Comprador" valor={resultado.titular} />
+              <Info titulo="Evento" valor={nombreEvento(resultado.evento as EventoId)} />
+              <Info titulo="Estado de la entrada" valor="Válida · ingreso registrado" />
             </div>
             <button
               onClick={() => setResultado(null)}

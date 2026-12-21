@@ -7,7 +7,8 @@ export const GET = ruta({}, async ({ usuario }) => {
     const { rows } = await c.query(
       `select e.id, e.precio_bs::float as precio, e.en_reventa as "enReventa", e.usada_en as "usadaEn",
               e.version > 1 as "deReventa", e.creado_en as fecha,
-              a.numero, a.fila, a.zona, a.evento as "eventoId",
+              a.numero, a.fila, a.zona, a.zona_id as "zonaId", a.evento as "eventoId",
+              (select r.id from reventas r where r.entrada_id = e.id and r.estado = 'activa') as "reventaId",
               g.id as "graderiaId", g.nombre as "graderiaNombre", g.ubicacion as "graderiaUbicacion",
               qr_de_entrada(e.id) as "codigoQR"
          from entradas e

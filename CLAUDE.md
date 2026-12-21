@@ -43,26 +43,26 @@ There is no root-level test runner; tests currently only exist under `apps/api`.
 
 ### Monorepo layout
 
-- `apps/web` — Next.js 16 (App Router, React 19 RC) customer-facing site. This is where almost all product logic currently lives.
+- `apps/web` — Next.js 16 (App Router, React 19 RC) customer-facing site **and** the backend (`app/api`, `app/server`, `db/`).
 - `apps/api` — NestJS service. Still the unmodified Nest starter (single `AppController`/`AppService`) plus a Prisma schema with no models yet — **not wired into the frontend**. Treat it as scaffolding, not a live source of truth.
 - `packages/types` — shared domain types with **no barrel file**; import directly from each file (e.g. `packages/types/graderia.ts`), not from `packages/types/index`. Core entities: `Graderia`, `Zona`, `Asiento`, `Compra`, `Reventa`, `FaseVenta`.
-- `packages/auth` — client-only mock auth (`@repo/auth`). No real backend auth exists yet.
+- `packages/auth` — client side of the real auth (`@repo/auth`): calls `/api/auth/*`, no hardcoded users.
 - `packages/ui` — shared React components (`@repo/ui/header`, `@repo/ui/button`, etc.), exported per-file via `"./*": "./src/*.tsx"` — import as `@repo/ui/<filename>`, no default export from the package root.
 - `packages/eslint-config`, `packages/typescript-config` — shared lint/tsconfig bases (`base`, `nextjs`, `react-library` variants).
 
-### Everything is a frontend demo right now — no real backend
+### Backend: Next.js route handlers + PostgreSQL (branch `backend-seguro`)
 
-This is the single most important thing to know before changing behavior:
+The real backend lives **inside `apps/web`**, not in `apps/api` (still unused scaffolding). Read `apps/web/db/README.md` first.
 
-- **Auth** (`packages/auth/src/auth.ts` + `data.ts`): `login()` checks credentials against a hardcoded `USERS` array and simulates network latency with `setTimeout`. The logged-in user is persisted to `localStorage["tickest_user"]`. There is no session/JWT/cookie — `getCurrentUser()` just reads localStorage. Three roles: `admin`, `cliente`, `duenioGrad` (grandstand owner), each redirected to a different landing page by `getRedirectForUser`.
-- **Purchases** (`apps/web/app/lib/compra/compra.tsx`): `Compra` records are stored in `localStorage["tickest_compras"]`, seeded with hardcoded `COMPRAS_DEMO` on first read so demo accounts have order history. `registrarCompra` → `pendiente`, `confirmarCompra` → `confirmada`.
-- **Cart** (`apps/web/app/lib/compra/carrito.tsx`): held in `sessionStorage["tickest_carrito"]`, cleared on `limpiarCarrito()`.
-- **Resale marketplace** (`apps/web/app/lib/reventa/reventa.ts`): `Reventa` records in `localStorage["tickest_reventas"]`. Ownership-transfer rules live here — `puedeRevender()` walks resale history for a seat and only allows a re-listing by the seat's most recent buyer.
-- **Grandstand/seat data** (`apps/web/app/data/graderia.ts`, ~12k lines): auto-generated from an external `infopredio.json` source (see file header comment) — seats are synthesized via `generateAsientos(metrosLineales, precioBase)` in `packages/types/generateAsientos.ts` (fixed 9 rows × `floor(metrosLineales * 2)` columns). Don't hand-edit large chunks of this file; regenerate from source data instead.
-- `apps/web/app/lib/compra/enriquecer-graderias.ts` overlays demo-only fields (`duenoId`, `fasesVenta`) onto a hardcoded subset of grandstand IDs — this is where owner/sale-phase demo data is injected on top of the base dataset.
-- `apps/web/app/services/gradia.service.ts` is dead/commented-out code sketching a future real API client — don't treat it as active.
-
-When adding a feature, match the existing pattern (localStorage/sessionStorage-backed "repository" functions colocated under `apps/web/app/lib/<domain>/`) unless you're explicitly asked to build out the real `apps/api` backend.
+- **Database** (`apps/web/db/migrations/*.sql`): business rules are PL/pgSQL functions (`reservar_asientos`, `confirmar_pago`, `verificar_entrada`, `publicar_reventa`, …). A seat is sold once per event; holds last 10 minutes; QR codes are HMAC-signed and single-use. Don't re-implement these rules in TypeScript.
+- **Routes** (`apps/web/app/api/**/route.ts`): every handler goes through `ruta()` in `app/server/http.ts` (session, roles, same-origin check, body limit, error mapping, JSON log line). Input is validated with zod schemas in `app/server/esquemas.ts`. `tx(uid, fn)` in `app/server/db.ts` sets `app.user_id` for the DB functions.
+- **Auth** (`packages/auth`): no hardcoded users. `api()` is the only client→server call helper; `cargarSesion()` asks `/api/auth/yo`; `requerirSesion(roles)` guards a page. Session is an HttpOnly cookie (`ct_sesion`); `localStorage["tickest_user"]` is only a display cache and grants nothing.
+- **Server-backed screens**: login/registro, `/graderias/[id]` seat map (`useGraderiaEnVenta`), `/graderias/[id]/comprar`, `/misAsientos`, `/reventa`, `/panel-graderia/verificar`, `/dashboard` assignments. Client adapters: `app/lib/compra/compra.tsx`, `app/lib/reventa/reventa.ts`, `app/lib/admin/asignaciones.ts`.
+- **Still browser-only (localStorage)**: the owner panel layers under `app/lib/panel-graderia/` (edited zones, sale phases, removed/reserved seats) and `/reportes`. They do not reach the server or buyers yet.
+- **Payments are simulated** and off unless `PAGOS_SIMULADOS=1`. Never let the browser mark an order as paid.
+- **Tests**: `apps/web/db/pruebas/api.test.mjs` (end-to-end against a running server + seeded DB) and `db/pruebas/google.test.ts`.
+- Grandstand/seat *shape* still comes from `apps/web/app/data/graderia.ts` (~12k lines, auto-generated — regenerate, don't hand-edit); `db/generar-seed.ts` turns it into `db/seed/graderias.sql`.
+- `apps/web/app/services/gradia.service.ts` is dead/commented-out code.
 
 ### Domain vocabulary (Spanish)
 

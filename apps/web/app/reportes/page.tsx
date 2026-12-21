@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { setDemoRole, USERS, type User } from "@repo/auth";
+import { requerirSesion, type User } from "@repo/auth";
+import { cargarMisGraderias } from "../lib/admin/asignaciones";
 import { useGraderias } from "../lib/hooks/useGraderia";
 import { getComprasByGraderia } from "../lib/compra/compra";
 import type { Graderia } from "../../../../packages/types/graderia";
@@ -17,29 +18,11 @@ type AsientoVendidoDetalle = {
   ticket: string;
 };
 
-// 🧪 SOLO DEV — nombres de ejemplo para compradores de la demo que no son
-// cuentas reales del mock de auth (USERS), como los `seed-buyer-XX` usados
-// para poblar reportes con ventas de "distintos usuarios". Sin esto,
-// USERS.find no los encuentra y la tabla queda con "—" en Comprador.
-const COMPRADORES_DEMO: Record<string, string> = {
-  "seed-buyer-01": "María Fernández",
-  "seed-buyer-02": "Carlos Mamani",
-  "seed-buyer-03": "Daniela Rojas",
-  "seed-buyer-04": "Jorge Choque",
-  "seed-buyer-05": "Valeria Guzmán",
-  "seed-buyer-06": "Pablo Ticona",
-  "seed-buyer-07": "Andrea Salazar",
-  "seed-buyer-08": "Fernando Apaza",
-  "seed-buyer-09": "Camila Vargas",
-  "seed-buyer-10": "Ricardo Flores",
-};
-
 function listarAsientosVendidos(graderiaId: string, eventoId: EventoId): AsientoVendidoDetalle[] {
   const compras = getComprasByGraderia(graderiaId, eventoId);
   return compras
     .flatMap((compra) => {
-      const compradorNombre =
-        USERS.find((u) => u.id === compra.userId)?.name ?? COMPRADORES_DEMO[compra.userId] ?? "—";
+      const compradorNombre = "—";
       return compra.asientos.map((asiento) => ({
         zonaNombre: asiento.zonaNombre,
         fila: asiento.fila,
@@ -135,9 +118,18 @@ export default function ReportesPage() {
   const [graderiaDetalle, setGraderiaDetalle] = useState<Graderia | null>(null);
 
   useEffect(() => {
-    const currentUser = setDemoRole("duenioGrad");
-    setUser(currentUser);
-    setChecked(true);
+    let vigente = true;
+    (async () => {
+      const currentUser = await requerirSesion(["duenioGrad"]);
+      if (!vigente || !currentUser) return;
+      await cargarMisGraderias(currentUser.id).catch(() => {});
+      if (!vigente) return;
+      setUser(currentUser);
+      setChecked(true);
+    })();
+    return () => {
+      vigente = false;
+    };
   }, []);
 
   const graderiasAsignadas = useMemo(

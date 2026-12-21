@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { motion } from "motion/react";
-import { setDemoRole, type User } from "@repo/auth";
+import { requerirSesion, type User } from "@repo/auth";
+import { cargarMisGraderias } from "../lib/admin/asignaciones";
 import { useGraderias } from "../lib/hooks/useGraderia";
 import type { Graderia } from "../../../../packages/types/graderia";
 import { EVENTOS, EVENTO_POR_DEFECTO, type EventoId } from "../../../../packages/types/evento";
@@ -21,8 +22,17 @@ export default function PanelGraderiaPage() {
   const [editandoZonas, setEditandoZonas] = useState<Graderia | null>(null);
 
   useEffect(() => {
-    const currentUser = setDemoRole("duenioGrad");
-    setUser(currentUser);
+    let vigente = true;
+    (async () => {
+      const currentUser = await requerirSesion(["duenioGrad"]);
+      if (!vigente || !currentUser) return;
+      // Qué graderías administra lo dice el servidor.
+      await cargarMisGraderias(currentUser.id).catch(() => {});
+      if (vigente) setUser(currentUser);
+    })();
+    return () => {
+      vigente = false;
+    };
   }, []);
 
   const graderiasAsignadas = useMemo(

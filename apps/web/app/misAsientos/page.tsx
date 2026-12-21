@@ -4,24 +4,20 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { motion } from "motion/react";
 import MotionLink from "../components/anime/MotionLink";
-import { getCurrentUser, setDemoRole, type User } from "@repo/auth";
+import { requerirSesion, type User } from "@repo/auth";
 import WhatsAppIcon from "@repo/ui/whatsapp-icon";
-import { getComprasByUser } from "../lib/compra/compra";
+import { getMisCompras, type CompraDeEntrada } from "../lib/compra/compra";
+import QRImagen from "../components/QRImagen";
 import type { Compra } from "../../../../packages/types/compra";
 import type { Graderia } from "../../../../packages/types/graderia";
 import { EVENTOS, nombreEvento, type EventoId } from "../../../../packages/types/evento";
-import {
-  puedeRevender,
-  registrarReventa,
-  yaEstaEnReventa,
-} from "../lib/reventa/reventa";
+import { registrarReventa } from "../lib/reventa/reventa";
 import { useGraderias } from "../lib/hooks/useGraderia";
 import {
   listarAsientosReservadosDeDueno,
   type AsientoReservado,
 } from "../lib/panel-graderia/asientos-reservados";
 import { claveAsiento } from "../lib/panel-graderia/disponibilidad";
-import { codificarTicketQR } from "../lib/compra/ticket-qr";
 
 type AsientoParaReventa = {
   graderiaId: string;
@@ -34,6 +30,9 @@ type AsientoParaReventa = {
   // así que cambiaría en el próximo reload y "Publicado" dejaría de
   // matchear. Ahí se usa claveAsiento(zonaId, numero), que sí es estable.
   asientoId: string;
+  // Id de la entrada en el servidor. Solo las entradas compradas lo tienen;
+  // un asiento reservado por el dueño todavía no existe como entrada.
+  entradaId?: string;
   asiento: { fila: string; numero: string; precio: number };
   // Para una compra real viene de Compra.eventoId; para una reserva del
   // dueño, de AsientoReservado.eventoId (las reservas también son por
@@ -66,24 +65,37 @@ export default function MisAsientosPage() {
   const { graderias: graderiasPrimerConvite } = useGraderias("primerConvite");
   const { graderias: graderiasCarnaval } = useGraderias("carnaval");
   const [user, setUser] = useState<User | null>(null);
-  const [compras, setCompras] = useState<Compra[]>([]);
+  const [compras, setCompras] = useState<CompraDeEntrada[]>([]);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
   const [asientoParaReventa, setAsientoParaReventa] =
     useState<AsientoParaReventa | null>(null);
   const [precioReventa, setPrecioReventa] = useState("");
   const [detalleQR, setDetalleQR] = useState<{
-    compra: Compra;
+    compra: CompraDeEntrada;
     asiento: Compra["asientos"][number];
   } | null>(null);
 
   useEffect(() => {
-    const currentUser = getCurrentUser() ?? setDemoRole("cliente");
-    const userForPage = currentUser.role === "admin" ? setDemoRole("cliente") : currentUser;
-    setUser(userForPage);
-    if (userForPage.role === "cliente") {
-      setCompras(getComprasByUser(userForPage.id));
-    }
-    setChecked(true);
+    let vigente = true;
+    (async () => {
+      // Las entradas son de la cuenta: sin sesión se va a ingresar.
+      const userForPage = await requerirSesion(["cliente", "duenioGrad"]);
+      if (!vigente || !userForPage) return;
+      setUser(userForPage);
+      if (userForPage.role === "cliente") {
+        try {
+          const mias = await getMisCompras();
+          if (vigente) setCompras(mias);
+        } catch (e) {
+          if (vigente) setAviso(e instanceof Error ? e.message : "No pudimos cargar tus entradas.");
+        }
+      }
+      if (vigente) setChecked(true);
+    })();
+    return () => {
+      vigente = false;
+    };
   }, []);
 
   const asientosReservados = useMemo(() => {
@@ -105,7 +117,7 @@ export default function MisAsientosPage() {
   const comprasPorGraderia = useMemo(() => {
     const grupos = new Map<
       string,
-      { graderiaId: string; graderiaNombre: string; eventoId: EventoId; compras: Compra[] }
+      { graderiaId: string; graderiaNombre: string; eventoId: EventoId; compras: CompraDeEntrada[] }
     >();
     for (const compra of compras) {
       const clave = `${compra.graderiaId}:${compra.eventoId}`;
@@ -124,8 +136,10 @@ export default function MisAsientosPage() {
     return Array.from(grupos.values());
   }, [compras]);
 
-  function abrirReventa(compra: Compra, asiento: Compra["asientos"][number]) {
+  function abrirReventa(compra: CompraDeEntrada, asiento: Compra["asientos"][number]) {
+    setAviso(null);
     setAsientoParaReventa({
+      entradaId: compra.id,
       graderiaId: compra.graderiaId,
       graderiaNombre: compra.graderiaNombre,
       zonaNombre: asiento.zonaNombre,
@@ -148,35 +162,28 @@ export default function MisAsientosPage() {
     setPrecioReventa(reservado.asiento.precio.toFixed(2));
   }
 
-  function publicarReventa() {
+  async function publicarReventa() {
     if (!user || !asientoParaReventa) return;
     const precio = Number(precioReventa);
     if (!Number.isFinite(precio) || precio <= 0) return;
 
-    // No se libera la reserva acá: a diferencia de una compra normal, un
-    // asiento reservado no tiene ningún registro que lo siga bloqueando por
-    // su cuenta. Si se liberara ahora, quedaría sin nada que impida
-    // comprarlo directo al precio original de la zona mientras sigue
-    // publicado en /reventa (doble venta). Se queda "reservado" — y por lo
-    // tanto "ocupado" en el catálogo — hasta que alguien lo compre de
-    // verdad ahí (eso genera una Compra real que toma la posta).
-    const { graderiaId, graderiaNombre, zonaNombre, asientoId, asiento, eventoId } = asientoParaReventa;
-    const graderia = graderias.find((item) => item.id === graderiaId);
-    registrarReventa({
-      asientoId,
-      vendedorId: user.id,
-      precio,
-      graderiaId,
-      graderiaNombre,
-      graderiaUbicacion:
-        graderia?.ubicacion ?? "Ruta oficial del Carnaval de Oruro",
-      zonaNombre,
-      eventoId,
-      asientoFila: asiento.fila,
-      asientoNumero: asiento.numero,
-      precioOriginal: asiento.precio,
-    });
+    const { entradaId } = asientoParaReventa;
     setAsientoParaReventa(null);
+    if (!entradaId) {
+      // Asiento reservado por el dueño: aún no es una entrada del servidor.
+      setAviso("La reventa de asientos reservados todavía no está disponible.");
+      return;
+    }
+    try {
+      // El servidor comprueba que la entrada sea de este usuario, que no se
+      // haya usado y que el precio no supere lo que costó.
+      await registrarReventa(entradaId, precio);
+      const mias = await getMisCompras().catch(() => null);
+      if (mias) setCompras(mias);
+      setAviso("Tu entrada quedó publicada en el mercado de reventa.");
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "No se pudo publicar la entrada.");
+    }
   }
 
   if (!checked || !user) {
@@ -213,6 +220,12 @@ export default function MisAsientosPage() {
         </Link>
       </div>
 
+      {aviso && (
+        <p className="mt-6 rounded-[16px] border border-brand-200 bg-brand-50 px-5 py-3 text-sm font-semibold text-brand-900">
+          {aviso}
+        </p>
+      )}
+
       {esDueno ? (
         asientosReservados.length === 0 ? (
           <div className="mt-8 rounded-[20px] border border-brand-100 p-10 text-center shadow-sm">
@@ -229,11 +242,7 @@ export default function MisAsientosPage() {
         ) : (
           <div className="mt-8 grid gap-6 md:grid-cols-2">
             {asientosReservados.map((reservado) => {
-              const enReventa = yaEstaEnReventa(
-                claveAsiento(reservado.zonaId, reservado.asiento.numero),
-                reservado.eventoId,
-              );
-              const estado: EstadoAsiento = enReventa ? "reventa" : "propia";
+              const estado: EstadoAsiento = "propia";
               return (
                 <TarjetaReservado
                   key={`${claveAsiento(reservado.zonaId, reservado.asiento.numero)}:${reservado.eventoId}`}
@@ -328,13 +337,9 @@ export default function MisAsientosPage() {
                       </div>
                     )}
                     {compra.asientos.map((asiento) => {
-                      const enReventa = yaEstaEnReventa(asiento.id, compra.eventoId);
-                      const sePuedeRevender = puedeRevender(asiento.id, user.id, compra.eventoId);
-                      const estado: EstadoAsiento = enReventa
-                        ? "reventa"
-                        : !sePuedeRevender
-                          ? "transferida"
-                          : "propia";
+                      // El servidor dice si la entrada está publicada. Una
+                      // entrada revendida deja de aparecer acá: ya es de otra persona.
+                      const estado = (compra.enReventa ? "reventa" : "propia") as EstadoAsiento;
                       return (
                         <div
                           key={asiento.id}
@@ -359,7 +364,7 @@ export default function MisAsientosPage() {
                           </div>
                           <div className="mt-4 flex items-center justify-between border-t border-brand-200 pt-3">
                             <span className="text-xs text-ink-subtle">
-                              Código: {compra.id}
+                              Código: {compra.id.slice(0, 8).toUpperCase()}
                             </span>
                             {estado === "propia" && (
                               <button
@@ -405,7 +410,6 @@ export default function MisAsientosPage() {
           compra={detalleQR.compra}
           asiento={detalleQR.asiento}
           graderia={graderias.find((g) => g.id === detalleQR.compra.graderiaId)}
-          compradorNombre={user.name}
           onClose={() => setDetalleQR(null)}
         />
       )}
@@ -516,6 +520,7 @@ function ReventaModal({
             autoFocus
             type="number"
             min="1"
+            max={asiento.asiento.precio}
             step="0.50"
             value={precio}
             onChange={(event) => onPrecioChange(event.target.value)}
@@ -527,6 +532,7 @@ function ReventaModal({
             <span>Precio original</span>
             <strong>Bs {asiento.asiento.precio.toFixed(2)}</strong>
           </div>
+          <p className="mt-2 text-xs text-ink-subtle">El precio de reventa no puede superar el original.</p>
           <div className="mt-3 flex justify-between border-t border-brand-200 pt-3 font-bold text-brand-900">
             <span>Comprador paga</span>
             <span>Bs {valor.toFixed(2)}</span>
@@ -541,9 +547,9 @@ function ReventaModal({
           </button>
           <motion.button
             onClick={onPublish}
-            disabled={valor <= 0}
-            whileHover={valor <= 0 ? undefined : { y: -2 }}
-            whileTap={valor <= 0 ? undefined : { scale: 0.97 }}
+            disabled={valor <= 0 || valor > asiento.asiento.precio}
+            whileHover={valor <= 0 || valor > asiento.asiento.precio ? undefined : { y: -2 }}
+            whileTap={valor <= 0 || valor > asiento.asiento.precio ? undefined : { scale: 0.97 }}
             transition={{ type: "spring", stiffness: 400, damping: 22 }}
             className="flex-1 rounded-full bg-brand-600 py-3 font-semibold text-white transition-colors hover:bg-brand-700 disabled:opacity-50"
           >
@@ -614,30 +620,17 @@ function QRModal({
   compra,
   asiento,
   graderia,
-  compradorNombre,
   onClose,
 }: {
-  compra: Compra;
+  compra: CompraDeEntrada;
   asiento: Compra["asientos"][number];
   graderia: Graderia | undefined;
-  compradorNombre: string;
   onClose: () => void;
 }) {
-  // El QR lleva la info de la entrada codificada adentro (no solo un id de
-  // referencia): así el dueño puede leerla directo con la cámara, sin
-  // necesitar acceso a este mismo localStorage/navegador.
-  const datosQR = codificarTicketQR({
-    compraId: compra.id,
-    graderiaId: compra.graderiaId,
-    graderiaNombre: compra.graderiaNombre,
-    zonaNombre: asiento.zonaNombre,
-    fila: asiento.fila,
-    numero: asiento.numero,
-    precio: asiento.precio,
-    compradorNombre,
-    estado: compra.estado,
-    fecha: compra.fecha,
-  });
+  // El QR lleva un código firmado por el servidor, sin datos personales. No
+  // se puede inventar ni alterar, y al escanearlo en la puerta el servidor
+  // lo marca como usado: el mismo código no entra dos veces.
+  const datosQR = compra.codigoQR;
 
   return (
     <div
@@ -669,12 +662,11 @@ function QRModal({
         </div>
 
         <div className="mt-6 flex justify-center">
-          <img
-            src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(datosQR)}`}
+          <QRImagen
+            datos={datosQR}
+            size={220}
             alt="Código QR de la entrada"
             className="rounded-[16px] border border-brand-100"
-            width={220}
-            height={220}
           />
         </div>
 
@@ -699,7 +691,9 @@ function QRModal({
           </div>
         </div>
 
-        <p className="mt-4 text-center font-mono text-xs text-ink-subtle">{compra.codigoQR}</p>
+        <p className="mt-4 text-center font-mono text-xs text-ink-subtle">
+          {compra.usadaEn ? "Entrada ya utilizada" : `Entrada ${compra.id.slice(0, 8).toUpperCase()}`}
+        </p>
 
         <button
           onClick={onClose}

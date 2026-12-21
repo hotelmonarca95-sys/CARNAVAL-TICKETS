@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import {
   login as loginRequest,
-  loginWithGoogle as loginWithGoogleRequest,
+  registrar as registrarRequest,
   loginWithGoogleCredential,
   type User,
 } from './auth';
@@ -12,14 +12,11 @@ export function useAuth() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function login(email: string, password: string) {
+  async function intentar(accion: () => Promise<User>): Promise<User | null> {
     setLoading(true);
     setError(null);
     try {
-      const user = await loginRequest(email, password);
-      localStorage.setItem('tickest_user', JSON.stringify(user));
-      window.dispatchEvent(new Event('auth-change'));
-      return user;
+      return await accion();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error');
       return null;
@@ -28,34 +25,10 @@ export function useAuth() {
     }
   }
 
-  async function loginWithGoogle(email: string) {
-    setLoading(true);
-    setError(null);
-    try {
-      const user = await loginWithGoogleRequest(email);
-      localStorage.setItem('tickest_user', JSON.stringify(user));
-      window.dispatchEvent(new Event('auth-change'));
-      return user;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error');
-      return null;
-    } finally {
-      setLoading(false);
-    }
-  }
+  const login = (email: string, password: string) => intentar(() => loginRequest(email, password));
+  const registrar = (datos: { nombre: string; email: string; password: string; celular?: string }) =>
+    intentar(() => registrarRequest(datos));
+  const loginWithGoogleIdToken = (idToken: string) => intentar(() => loginWithGoogleCredential(idToken));
 
-  function loginWithGoogleIdToken(idToken: string) {
-    setError(null);
-    try {
-      const user = loginWithGoogleCredential(idToken);
-      localStorage.setItem('tickest_user', JSON.stringify(user));
-      window.dispatchEvent(new Event('auth-change'));
-      return user;
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error');
-      return null;
-    }
-  }
-
-  return { login, loginWithGoogle, loginWithGoogleIdToken, loading, error };
+  return { login, registrar, loginWithGoogleIdToken, loading, error, setError };
 }

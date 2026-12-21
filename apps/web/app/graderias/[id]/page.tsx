@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 
-import { useGraderias } from "../../lib/hooks/useGraderia";
+import { useGraderiaEnVenta } from "../../lib/hooks/useGraderia";
 
 import { Asiento } from "../../../../../packages/types/asiento";
 import { EVENTO_POR_DEFECTO, type EventoId } from "../../../../../packages/types/evento";
@@ -17,7 +17,7 @@ import ResumenCompra from "./components/ResumenCompra";
 export default function GraderiaPage() {
   const { id } = useParams<{ id: string }>();
   const [eventoId, setEventoId] = useState<EventoId>(EVENTO_POR_DEFECTO);
-  const { graderias, cargando } = useGraderias(eventoId, 0, id);
+  const { graderias, cargando, error } = useGraderiaEnVenta(eventoId, id);
 
   const graderia = useMemo(() => graderias.find((g) => g.id === id), [graderias, id]);
 
@@ -29,6 +29,16 @@ export default function GraderiaPage() {
   useEffect(() => {
     setSeleccionados([]);
   }, [eventoId]);
+
+  // El plano se actualiza solo: si otra persona tomó un asiento que estaba
+  // elegido acá, se quita de la selección en vez de fallar recién al pagar.
+  useEffect(() => {
+    if (!graderia) return;
+    const libres = new Set(
+      graderia.zonas.flatMap((zona) => zona.asientos.filter((a) => a.estado === "disponible").map((a) => a.id)),
+    );
+    setSeleccionados((prev) => (prev.every((a) => libres.has(a.id)) ? prev : prev.filter((a) => libres.has(a.id))));
+  }, [graderia]);
 
   if (cargando) {
     return (
@@ -65,6 +75,12 @@ export default function GraderiaPage() {
       <GraderiaHero graderia={graderia} />
 
       <EventoSelector value={eventoId} onChange={setEventoId} />
+
+      {error && (
+        <p className="text-sm font-semibold text-red-700">
+          No pudimos consultar la disponibilidad en este momento. {error}
+        </p>
+      )}
 
       {graderia.zonas.length > 0 && (
         <section className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">

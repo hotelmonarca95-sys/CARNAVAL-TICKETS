@@ -2,12 +2,13 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { setDemoRole, USERS, type User } from "@repo/auth";
+import { requerirSesion, type User } from "@repo/auth";
 import { graderias as graderiasBase } from "../lib/compra/enriquecer-graderias";
 import {
-  leerAsignaciones,
+  cargarAsignaciones,
   asignarGraderia,
   desasignarGraderia,
+  type DuenoDeGraderia,
 } from "../lib/admin/asignaciones";
 
 const LIMITE_RESULTADOS = 30;
@@ -18,17 +19,36 @@ export default function DashboardPage() {
   const [busqueda, setBusqueda] = useState("");
   const [duenoActivo, setDuenoActivo] = useState("");
 
-  const duenos = useMemo(() => USERS.filter((item) => item.role === "duenioGrad"), []);
+  const [duenos, setDuenos] = useState<DuenoDeGraderia[]>([]);
+  const [aviso, setAviso] = useState<string | null>(null);
 
   useEffect(() => {
-    const currentUser = setDemoRole("admin");
-    setUser(currentUser);
-    setAsignaciones(leerAsignaciones());
-    setDuenoActivo((actual) => actual || duenos[0]?.id || "");
-  }, [duenos]);
+    let vigente = true;
+    (async () => {
+      // Solo un administrador puede estar acá; el servidor además rechaza
+      // cualquier asignación que no venga de uno.
+      const currentUser = await requerirSesion(["admin"]);
+      if (!vigente || !currentUser) return;
+      try {
+        const datos = await cargarAsignaciones();
+        if (!vigente) return;
+        setDuenos(datos.duenos);
+        setAsignaciones(datos.asignaciones);
+        setDuenoActivo((actual) => actual || datos.duenos[0]?.id || "");
+      } catch (e) {
+        if (vigente) setAviso(e instanceof Error ? e.message : "No se pudieron cargar las asignaciones.");
+      }
+      if (vigente) setUser(currentUser);
+    })();
+    return () => {
+      vigente = false;
+    };
+  }, []);
 
-  function duenoDe(graderiaId: string, duenoIdBase?: string): string | undefined {
-    return asignaciones[graderiaId] ?? duenoIdBase;
+  // Solo cuentan las asignaciones del servidor (las del catálogo de prueba ya no aplican).
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  function duenoDe(graderiaId: string, _duenoIdBase?: string): string | undefined {
+    return asignaciones[graderiaId];
   }
 
   function nombreDueno(duenoId?: string): string {
@@ -36,19 +56,29 @@ export default function DashboardPage() {
     return duenos.find((item) => item.id === duenoId)?.name ?? "Desconocido";
   }
 
-  function asignar(graderiaId: string) {
+  async function asignar(graderiaId: string) {
     if (!duenoActivo) return;
-    asignarGraderia(graderiaId, duenoActivo);
-    setAsignaciones((actuales) => ({ ...actuales, [graderiaId]: duenoActivo }));
+    setAviso(null);
+    try {
+      await asignarGraderia(graderiaId, duenoActivo);
+      setAsignaciones((actuales) => ({ ...actuales, [graderiaId]: duenoActivo }));
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "No se pudo asignar la gradería.");
+    }
   }
 
-  function quitar(graderiaId: string) {
-    desasignarGraderia(graderiaId);
-    setAsignaciones((actuales) => {
-      const restantes = { ...actuales };
-      delete restantes[graderiaId];
-      return restantes;
-    });
+  async function quitar(graderiaId: string) {
+    setAviso(null);
+    try {
+      await desasignarGraderia(graderiaId);
+      setAsignaciones((actuales) => {
+        const restantes = { ...actuales };
+        delete restantes[graderiaId];
+        return restantes;
+      });
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "No se pudo quitar la asignación.");
+    }
   }
 
   const { resultados, total } = useMemo(() => {
@@ -113,6 +143,11 @@ export default function DashboardPage() {
       </section>
 
       <section className="mx-auto max-w-7xl px-6 py-8">
+        {aviso && (
+          <p className="mb-6 rounded-[16px] border border-brand-200 bg-white px-5 py-3 text-sm font-semibold text-red-700">
+            {aviso}
+          </p>
+        )}
         <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
           <aside className="space-y-3">
             <p className="text-xs font-bold uppercase tracking-widest text-ink-faint">

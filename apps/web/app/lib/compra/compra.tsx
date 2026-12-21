@@ -1,104 +1,154 @@
+import { api, ApiError } from "@repo/auth";
 import type { Compra } from "../../../../../packages/types/compra";
 import type { EventoId } from "../../../../../packages/types/evento";
 
-const KEY = "tickest_compras";
+// Las compras viven en el servidor. Este archivo solo traduce entre lo que
+// devuelve /api y la forma `Compra` que ya usan las pantallas.
 
-function generarId(): string {
-  return `TCK-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-}
+// Una entrada del usuario tal como la muestra "Mis asientos": además de los
+// datos de siempre trae si está publicada en reventa y si ya se usó.
+export type CompraDeEntrada = Compra & {
+  enReventa: boolean;
+  reventaId: string | null;
+  usadaEn: string | null;
+};
 
-function leerTodas(): Compra[] {
-  if (typeof window === "undefined") return [];
-  const raw = localStorage.getItem(KEY);
-  return raw ? JSON.parse(raw) : [];
-}
+type OrdenServidor = {
+  id: string;
+  estado: string;
+  total: number;
+  venceEn: string;
+  graderiaId: string;
+  eventoId: EventoId;
+  asientos: { numero: string; zona: string; precio: number }[];
+};
 
-function guardarTodas(compras: Compra[]): void {
-  localStorage.setItem(KEY, JSON.stringify(compras));
-}
-
-export function registrarCompra(
-  data: Omit<Compra, "id" | "fecha" | "estado" | "codigoQR">,
-): Compra {
-  const compra: Compra = {
-    ...data,
-    id: generarId(),
-    fecha: new Date().toISOString(),
-    estado: "pendiente",
-    codigoQR: generarId(),
-  };
-
-  const todas = leerTodas();
-  todas.push(compra);
-  guardarTodas(todas);
-
-  return compra;
-}
-
-export function confirmarCompra(id: string): Compra | null {
-  const todas = leerTodas();
-  const idx = todas.findIndex((c) => c.id === id);
-  if (idx === -1) return null;
-
-  const existente = todas[idx];
-  if (!existente) return null;
-
-  const compraActualizada: Compra = {
-    ...existente,
-    estado: "confirmada",
-  };
-
-  todas[idx] = compraActualizada;
-  guardarTodas(todas);
-
-  return compraActualizada;
-}
-
-export function getComprasByUser(userId: string): Compra[] {
-  return leerTodas()
-    .filter((c) => c.userId === userId)
-    .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
-}
-
-// Compras confirmadas de una gradería, sin importar el usuario. Se usa para
-// marcar como "ocupado" los asientos ya vendidos en el catálogo (ver
-// lib/compra/asientos-vendidos.ts). Sin eventoId trae las de cualquier
-// evento (paneles de dueño/admin, que no distinguen evento); con eventoId
-// filtra solo las de ese evento (catálogo que ve el cliente).
-export function getComprasByGraderia(graderiaId: string, eventoId?: EventoId): Compra[] {
-  return leerTodas().filter(
-    (c) =>
-      c.graderiaId === graderiaId &&
-      c.estado === "confirmada" &&
-      (eventoId === undefined || c.eventoId === eventoId),
-  );
-}
-
-export function registrarCompraReventa(data: {
-  userId: string;
+type EntradaServidor = {
+  id: string;
+  precio: number;
+  enReventa: boolean;
+  reventaId: string | null;
+  usadaEn: string | null;
+  deReventa: boolean;
+  fecha: string;
+  numero: string;
+  fila: string;
+  zona: string;
+  zonaId: string;
+  eventoId: EventoId;
   graderiaId: string;
   graderiaNombre: string;
-  zonaNombre: string;
-  eventoId: EventoId;
-  asiento: Omit<Compra["asientos"][number], "zonaId" | "zonaNombre">;
-  total: number;
-}): Compra {
-  const compra: Compra = {
-    id: generarId(),
-    userId: data.userId,
+  graderiaUbicacion: string | null;
+  codigoQR: string;
+};
+
+// Si el celular reintenta la misma compra (doble toque, mala señal), el
+// servidor reconoce esta clave y devuelve la misma orden en vez de crear otra.
+function claveDeIntento(huella: string): string {
+  const KEY = "tickest_clave_compra";
+  try {
+    const guardada = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as { huella: string; clave: string } | null;
+    if (guardada?.huella === huella) return guardada.clave;
+    const clave = crypto.randomUUID();
+    sessionStorage.setItem(KEY, JSON.stringify({ huella, clave }));
+    return clave;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+function olvidarClaveDeIntento(): void {
+  try {
+    sessionStorage.removeItem("tickest_clave_compra");
+  } catch {
+    // sin almacenamiento
+  }
+}
+
+// Aparta los asientos por 10 minutos y devuelve la compra "pendiente". El
+// precio y el total son los del servidor, no los que tenía la página.
+export async function registrarCompra(
+  data: Omit<Compra, "id" | "fecha" | "estado" | "codigoQR">,
+): Promise<Compra> {
+  const numeros = data.asientos.map((a) => a.numero);
+  const cuerpo = {
     graderiaId: data.graderiaId,
-    graderiaNombre: data.graderiaNombre,
     eventoId: data.eventoId,
-    asientos: [{ ...data.asiento, zonaId: "reventa", zonaNombre: data.zonaNombre }],
-    total: data.total,
-    estado: "confirmada",
-    codigoQR: generarId(),
-    fecha: new Date().toISOString(),
-    origen: "reventa",
+    asientos: numeros,
+    clave: claveDeIntento(`${data.graderiaId}|${data.eventoId}|${[...numeros].sort().join(",")}`),
   };
 
-  const todas = leerTodas();
-  todas.push(compra);
-  guardarTodas(todas);
-  return compra;
+  let orden: OrdenServidor;
+  try {
+    ({ orden } = await api<{ orden: OrdenServidor }>("POST", "/api/ordenes", cuerpo));
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.codigo !== "YA_TIENE_ORDEN_PENDIENTE") throw e;
+    // Quedó una compra anterior sin pagar (la persona volvió a elegir
+    // asientos): se suelta esa y se aparta la nueva selección.
+    const anterior = await api<{ orden: { id: string } | null }>("GET", "/api/ordenes");
+    if (anterior.orden) await api("DELETE", `/api/ordenes/${anterior.orden.id}`);
+    ({ orden } = await api<{ orden: OrdenServidor }>("POST", "/api/ordenes", cuerpo));
+  }
+
+  const porNumero = new Map(orden.asientos.map((a) => [a.numero, a]));
+  return {
+    ...data,
+    id: orden.id,
+    asientos: data.asientos.map((a) => ({ ...a, precio: porNumero.get(a.numero)?.precio ?? a.precio })),
+    total: orden.total,
+    fecha: new Date().toISOString(),
+    estado: "pendiente",
+    codigoQR: orden.id,
+  };
+}
+
+// Suelta los asientos de una compra que no se va a pagar.
+export async function cancelarCompra(id: string): Promise<void> {
+  await api("DELETE", `/api/ordenes/${id}`);
+  olvidarClaveDeIntento();
+}
+
+// Pide al servidor confirmar el pago. Mientras no haya banco conectado solo
+// funciona en modo de prueba; en producción el servidor responde que los
+// pagos no están habilitados y la compra sigue pendiente.
+export async function confirmarCompra(compra: Compra): Promise<Compra> {
+  await api("POST", `/api/ordenes/${compra.id}/pagar`);
+  olvidarClaveDeIntento();
+  // El QR de cada asiento lo firma el servidor: se leen las entradas recién emitidas.
+  const mias = await getMisCompras();
+  const numeros = new Set(compra.asientos.map((a) => a.numero));
+  const emitidas = mias.filter(
+    (c) => c.graderiaId === compra.graderiaId && c.eventoId === compra.eventoId && numeros.has(c.asientos[0]?.numero ?? ""),
+  );
+  return { ...compra, estado: "confirmada", codigoQR: emitidas[0]?.codigoQR ?? compra.codigoQR };
+}
+
+// Entradas del usuario que tiene la sesión abierta (el servidor decide quién
+// es; no se le pasa ningún id). Cada entrada es una `Compra` de un asiento.
+export async function getMisCompras(): Promise<CompraDeEntrada[]> {
+  const { entradas } = await api<{ entradas: EntradaServidor[] }>("GET", "/api/entradas");
+  return entradas.map((e) => ({
+    id: e.id,
+    userId: "",
+    graderiaId: e.graderiaId,
+    graderiaNombre: e.graderiaNombre,
+    eventoId: e.eventoId,
+    asientos: [{ id: e.id, fila: e.fila, numero: e.numero, precio: e.precio, zonaId: e.zonaId, zonaNombre: e.zona }],
+    total: e.precio,
+    estado: "confirmada",
+    codigoQR: e.codigoQR,
+    fecha: e.fecha,
+    origen: e.deReventa ? "reventa" : "compra",
+    enReventa: e.enReventa,
+    reventaId: e.reventaId,
+    usadaEn: e.usadaEn,
+  }));
+}
+
+// Ventas de una gradería para los paneles del dueño y los reportes. Esos
+// paneles todavía no leen del servidor, así que por ahora no hay ventas que
+// mostrar ahí (antes eran datos de prueba guardados en el navegador).
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function getComprasByGraderia(_graderiaId: string, _eventoId?: EventoId): Compra[] {
+  return [];
 }

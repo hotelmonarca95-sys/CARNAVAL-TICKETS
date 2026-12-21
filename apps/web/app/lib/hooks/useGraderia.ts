@@ -11,6 +11,8 @@ import { aplicarAsientosEliminados } from "../panel-graderia/asientos-eliminados
 import { aplicarAsientosReservados } from "../panel-graderia/asientos-reservados";
 import { aplicarReventaActiva } from "../reventa/reventa";
 import { leerAsignaciones } from "../admin/asignaciones";
+import { api } from "@repo/auth";
+import type { EstadoAsiento } from "../../../../../packages/types/asiento";
 
 export type UseGraderiasResult = {
   graderias: Graderia[];
@@ -126,4 +128,103 @@ export function useGraderiasResumen(): UseGraderiasResult {
   }, []);
 
   return { graderias, cargando };
+}
+
+
+type AsientoServidor = {
+  numero: string;
+  zonaId: string;
+  zona: string;
+  precio: number;
+  estado: "libre" | "retenido" | "vendido" | "bloqueado" | "reventa";
+};
+
+const ESTADO_EN_PLANO: Record<AsientoServidor["estado"], EstadoAsiento> = {
+  libre: "disponible",
+  // apartado por otra persona mientras paga: no se puede elegir
+  retenido: "ocupado",
+  vendido: "ocupado",
+  bloqueado: "inhabilitado",
+  reventa: "revendido",
+};
+
+// Plano de UNA gradería para la venta: la forma (filas, columnas, zonas)
+// sale del catálogo, y la disponibilidad y el precio de cada asiento salen
+// del servidor, que es el único que sabe qué se vendió. Se vuelve a consultar
+// cada pocos segundos y al volver a la pestaña, para que un asiento que otra
+// persona acaba de tomar deje de verse libre.
+export function useGraderiaEnVenta(eventoId: EventoId, graderiaId: string): UseGraderiasResult & { error: string | null } {
+  const [graderias, setGraderias] = useState<Graderia[]>([]);
+  const [cargando, setCargando] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    const base = graderiasBase.find((graderia) => graderia.id === graderiaId);
+    setCargando(true);
+    setError(null);
+
+    async function actualizar() {
+      if (!base) {
+        if (vigente) {
+          setGraderias([]);
+          setCargando(false);
+        }
+        return;
+      }
+      try {
+        const { asientos } = await api<{ asientos: AsientoServidor[] }>(
+          "GET",
+          `/api/graderias/${encodeURIComponent(graderiaId)}/asientos?evento=${eventoId}`,
+        );
+        if (!vigente) return;
+        const porNumero = new Map(asientos.map((asiento) => [asiento.numero, asiento]));
+        const zonas = base.zonas.map((zona) => ({
+          ...zona,
+          asientos: zona.asientos.map((asiento) => {
+            const real = porNumero.get(asiento.numero);
+            // Un asiento que el servidor no conoce no se puede vender.
+            if (!real) return { ...asiento, estado: "inhabilitado" as const };
+            return { ...asiento, precio: real.precio, estado: ESTADO_EN_PLANO[real.estado] };
+          }),
+        }));
+        const hayAlgoEnVenta = zonas.some((zona) => zona.asientos.some((asiento) => asiento.estado === "disponible"));
+        const estado = hayAlgoEnVenta ? "disponible" : base.estado === "disponible" ? "agotado" : base.estado;
+        setGraderias([{ ...base, zonas, estado }]);
+        setError(null);
+      } catch (e) {
+        if (!vigente) return;
+        // Sin respuesta del servidor no se muestra nada como disponible.
+        setGraderias((actual) =>
+          actual.length > 0
+            ? actual
+            : [
+                {
+                  ...base,
+                  zonas: base.zonas.map((zona) => ({
+                    ...zona,
+                    asientos: zona.asientos.map((asiento) => ({ ...asiento, estado: "inhabilitado" as const })),
+                  })),
+                },
+              ],
+        );
+        setError(e instanceof Error ? e.message : "No se pudo cargar la disponibilidad.");
+      } finally {
+        if (vigente) setCargando(false);
+      }
+    }
+
+    actualizar();
+    const reloj = window.setInterval(() => {
+      if (document.visibilityState === "visible") actualizar();
+    }, 10000);
+    window.addEventListener("focus", actualizar);
+    return () => {
+      vigente = false;
+      window.clearInterval(reloj);
+      window.removeEventListener("focus", actualizar);
+    };
+  }, [eventoId, graderiaId]);
+
+  return { graderias, cargando, error };
 }

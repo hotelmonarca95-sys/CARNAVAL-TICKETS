@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { motion } from "motion/react";
-import { setDemoRole, type User } from "@repo/auth";
+import { requerirSesion, type User } from "@repo/auth";
 import WhatsAppIcon from "@repo/ui/whatsapp-icon";
 import {
   obtenerCarrito,
@@ -11,6 +11,7 @@ import {
   type Carrito,
 } from "../../../lib/compra/carrito";
 import { registrarCompra, confirmarCompra } from "../../../lib/compra/compra";
+import QRImagen from "../../../components/QRImagen";
 import { useGraderias } from "../../../lib/hooks/useGraderia";
 import type { Compra } from "../../../../../../packages/types/compra";
 import { nombreEvento } from "../../../../../../packages/types/evento";
@@ -40,6 +41,7 @@ export default function ComprarPage() {
   const [carrito, setCarrito] = useState<Carrito | null>(null);
   const [paso, setPaso] = useState<Paso>("cargando");
   const [compra, setCompra] = useState<Compra | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
 
   // Datos del dueño de la gradería (propietario/contacto): el carrito solo
   // guarda id+nombre de la gradería, así que se buscan acá con el mismo
@@ -49,8 +51,6 @@ export default function ComprarPage() {
   const contactoDueno = graderia?.telefonoPropietario || graderia?.cedula;
 
   useEffect(() => {
-    const currentUser = setDemoRole("cliente");
-
     const c = obtenerCarrito();
     if (!c || c.asientos.length === 0) {
       // no hay selección activa, no tiene sentido estar acá
@@ -58,49 +58,68 @@ export default function ComprarPage() {
       return;
     }
 
-    setUser(currentUser);
-    setCarrito(c);
-    setPaso("resumen");
+    let vigente = true;
+    // Para comprar hay que tener cuenta: sin sesión se va a /login y, al
+    // ingresar, se vuelve acá con la misma selección.
+    requerirSesion().then((currentUser) => {
+      if (!vigente || !currentUser) return;
+      setUser(currentUser);
+      setCarrito(c);
+      setPaso("resumen");
+    });
+    return () => {
+      vigente = false;
+    };
   }, [router, pathname]);
 
   const total = carrito?.asientos.reduce((sum, a) => sum + a.precio, 0) ?? 0;
 
   async function handleGenerarQR() {
     if (!user || !carrito) return;
+    setAviso(null);
     setPaso("generando-qr");
 
-    const nuevaCompra = registrarCompra({
-      userId: user.id,
-      graderiaId: carrito.graderiaId,
-      graderiaNombre: carrito.graderiaNombre,
-      eventoId: carrito.eventoId,
-      asientos: carrito.asientos.map((a) => ({
-        id: a.id,
-        fila: a.fila,
-        numero: a.numero,
-        precio: a.precio,
-        zonaId: a.zonaId,
-        zonaNombre: a.zonaNombre,
-      })),
-      total,
-    });
+    try {
+      // El servidor aparta los asientos por 10 minutos; si alguien los tomó
+      // antes, avisa y no se cobra nada.
+      const nuevaCompra = await registrarCompra({
+        userId: user.id,
+        graderiaId: carrito.graderiaId,
+        graderiaNombre: carrito.graderiaNombre,
+        eventoId: carrito.eventoId,
+        asientos: carrito.asientos.map((a) => ({
+          id: a.id,
+          fila: a.fila,
+          numero: a.numero,
+          precio: a.precio,
+          zonaId: a.zonaId,
+          zonaNombre: a.zonaNombre,
+        })),
+        total,
+      });
 
-    setCompra(nuevaCompra);
-    setPaso("esperando-pago");
+      setCompra(nuevaCompra);
+      setPaso("esperando-pago");
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "No se pudo apartar los asientos. Intenta de nuevo.");
+      setPaso("resumen");
+    }
   }
 
   async function handleConfirmarPago() {
     if (!compra) return;
+    setAviso(null);
     setPaso("generando-qr"); // reusa el loading visual
 
-    // simula validación de pago (webhook / polling real en producción)
-    await new Promise((r) => setTimeout(r, 1600));
-
-    const confirmada = confirmarCompra(compra.id);
-    if (confirmada) {
+    try {
+      // Quien confirma el pago es el servidor, nunca esta página.
+      const confirmada = await confirmarCompra(compra);
       setCompra(confirmada);
       limpiarCarrito();
       setPaso("confirmada");
+    } catch (e) {
+      setAviso(e instanceof Error ? e.message : "No se pudo confirmar el pago. Intenta de nuevo.");
+      setPaso("esperando-pago");
     }
   }
 
@@ -201,6 +220,8 @@ export default function ComprarPage() {
             </span>
           </div>
 
+          {aviso && <p className="mt-4 text-center text-sm font-semibold text-red-700">{aviso}</p>}
+
           <motion.button
             onClick={handleGenerarQR}
             whileHover={{ y: -2 }}
@@ -246,12 +267,11 @@ export default function ComprarPage() {
             Escanea el código con tu app de pagos para completar la compra
           </p>
 
-          <img
-            src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${compra.codigoQR}`}
+          <QRImagen
+            datos={compra.codigoQR}
+            size={220}
             alt="Código QR de pago"
             className="rounded-2xl border border-brand-100"
-            width={220}
-            height={220}
           />
 
           <p className="font-mono text-[13px] text-ink-muted">
@@ -260,6 +280,8 @@ export default function ComprarPage() {
           <p className="font-mono text-[20px] font-bold text-brand-900">
             Bs {compra.total.toFixed(2)}
           </p>
+
+          {aviso && <p className="text-sm font-semibold text-red-700">{aviso}</p>}
 
           <motion.button
             onClick={handleConfirmarPago}
@@ -374,15 +396,16 @@ export default function ComprarPage() {
           </div>
 
           <div className="mt-6 flex flex-col items-center gap-3 border-t border-dashed border-green-200 pt-6">
-            <img
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${compra.codigoQR}`}
+            <QRImagen
+              datos={compra.codigoQR}
+              size={180}
               alt="Código QR de tu entrada"
               className="rounded-2xl border border-brand-100"
-              width={180}
-              height={180}
             />
             <p className="text-xs text-ink-subtle">
-              Presentá este código QR en el ingreso.
+              {compra.asientos.length > 1
+                ? "Cada asiento tiene su propio código QR. Los encontrás todos en Mis entradas."
+                : "Presentá este código QR en el ingreso."}
             </p>
           </div>
 
