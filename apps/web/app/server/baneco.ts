@@ -96,8 +96,27 @@ async function llamar(metodo: "GET" | "POST" | "DELETE", ruta: string, cuerpo?: 
   }
   registrar(metodo, ruta, r.status, Date.now() - inicio);
   if (r.status === 401) throw new TokenVencido();
-  const json = (await r.json().catch(() => null)) as RespuestaBanco | null;
-  if (!r.ok || !json) throw new ErrorBanco(`El banco respondió ${r.status}`);
+  const texto = await r.text().catch(() => "");
+  let json: RespuestaBanco | null = null;
+  try {
+    json = JSON.parse(texto) as RespuestaBanco;
+  } catch {
+    json = null;
+  }
+  if (!r.ok || !json) {
+    // Para saber POR QUÉ falló (firewall del banco, datos mal, etc.) guardamos el
+    // comienzo de la respuesta, tapando números largos y textos tipo token.
+    const pista = texto
+      .slice(0, 300)
+      .replace(/[A-Za-z0-9+/=_-]{24,}/g, "[oculto]")
+      .replace(/\d{6,}/g, "[num]")
+      .replace(/\s+/g, " ");
+    console.log(JSON.stringify({
+      nivel: "warn", banco: "baneco", ruta: ruta.split("/").slice(0, 4).join("/"), status: r.status,
+      tipo: r.headers.get("content-type"), servidor: r.headers.get("server"), pista,
+    }));
+    throw new ErrorBanco(`El banco respondió ${r.status}`);
+  }
   return json;
 }
 
