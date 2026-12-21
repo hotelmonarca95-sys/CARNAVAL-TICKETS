@@ -10,6 +10,13 @@ de datos, en `db/migrations/`, así que se cumplen aunque el código de la web t
 `db/migrations/` y la carga de graderías (lleva la cuenta en la tabla `migraciones`). En Vercel
 basta con conectar la base de datos al proyecto: cada publicación deja la base al día.
 
+## Publicación en Vercel (prueba, 21/12/2026)
+
+- Proyecto `carnaval-tickets` en la cuenta "Grupo Monarca" (plan Hobby), carpeta raíz `apps/web`.
+- Rama de producción: `backend-seguro`. Base de datos: Neon (plan gratuito), conectada desde Storage.
+- `PAGOS_SIMULADOS=1` mientras se prueba. **Quitarlo antes de vender de verdad.**
+- El plan Hobby es para uso no comercial: para vender entradas hay que pasar a Pro.
+
 ## Puesta en marcha en local
 
 ```sh
