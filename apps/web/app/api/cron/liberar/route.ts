@@ -1,9 +1,11 @@
 import { timingSafeEqual } from "node:crypto";
-import { procesarCobros } from "../../../server/cobros";
-import { pool } from "../../../server/db";
+import { ejecutarTareas } from "../../../server/tareas";
 
-// Tarea programada (cada minuto): suelta los asientos de compras que nadie pagó a
-// tiempo y limpia sesiones vencidas. Vercel Cron manda "Authorization: Bearer <CRON_SECRET>".
+// Tarea programada (cada minuto): consulta cobros pendientes en el banco, vence
+// y anula los QR viejos, suelta asientos que nadie pagó y limpia sesiones.
+// El reloj manda "Authorization: Bearer <CRON_SECRET>" (Vercel Cron o cualquier
+// otro servicio de reloj). Si el reloj falla, las mismas tareas corren con el
+// movimiento de la página (ver server/tareas.ts).
 export async function GET(req: Request) {
   const secreto = process.env.CRON_SECRET ?? "";
   const recibido = Buffer.from(req.headers.get("authorization") ?? "");
@@ -11,11 +13,6 @@ export async function GET(req: Request) {
   if (!secreto || recibido.length !== esperado.length || !timingSafeEqual(recibido, esperado)) {
     return Response.json({ error: { codigo: "NO_AUTORIZADO" } }, { status: 401 });
   }
-  const inicio = Date.now();
-  // Primero los cobros con QR (consultar pagados, vencer y anular en el banco),
-  // después se sueltan los asientos de compras que nadie pagó.
-  const cobros = await procesarCobros();
-  const { rows } = await pool().query("select liberar_vencidas() as liberados");
-  console.log(JSON.stringify({ nivel: "info", tarea: "liberar_vencidas", liberados: rows[0].liberados, ...cobros, ms: Date.now() - inicio }));
-  return Response.json({ ok: true, liberados: rows[0].liberados, ...cobros }, { headers: { "cache-control": "no-store" } });
+  const r = await ejecutarTareas("reloj");
+  return Response.json({ ok: true, ...r }, { headers: { "cache-control": "no-store" } });
 }

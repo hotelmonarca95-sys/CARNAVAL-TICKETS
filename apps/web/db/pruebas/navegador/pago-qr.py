@@ -1,6 +1,6 @@
 import os, re, time, json, urllib.request
 from playwright.sync_api import sync_playwright
-B="http://localhost:3111"; BANCO="http://localhost:4555"; suf=str(int(time.time()))
+B=os.environ.get("B","http://localhost:3111"); BANCO=os.environ.get("BANCO","http://localhost:4555"); suf=str(int(time.time()))
 res=[]
 def ok(c,n,x=""):
     res.append(bool(c)); print(("OK    " if c else "FALLO ")+n+("" if c or not x else "  -> "+str(x)[:300]), flush=True)

@@ -11,6 +11,9 @@ export type Proveedor = "baneco" | "simulado";
 
 export function proveedorPagos(): Proveedor | null {
   if (process.env.PAGOS_PROVEEDOR === "baneco") return banecoConfigurado() ? "baneco" : null;
+  // Candado de venta real: con VENTA_REAL=1 el pago simulado no se puede
+  // encender nunca, aunque alguien agregue PAGOS_SIMULADOS por error.
+  if (process.env.VENTA_REAL === "1") return null;
   return process.env.PAGOS_SIMULADOS === "1" ? "simulado" : null;
 }
 
@@ -165,26 +168,56 @@ export async function procesarCobros(ahora = new Date()) {
     }
   }
 
-  // Cada 10 minutos: conciliar con la lista de pagos del día en el banco.
-  if (ahora.getUTCMinutes() % 10 === 0) {
+  // Cada 10 minutos (por turno en la base, no por la hora del reloj): conciliar
+  // con la lista de pagos que el banco recibió hoy (y ayer, en la primera hora
+  // del día en Bolivia).
+  const turno = await pool().query("select tomar_turno('conciliar', interval '10 minutes') as ok");
+  if (turno.rows[0].ok) {
     try {
-      const pagos = await pagosDelDia(ahora);
-      const ids = pagos.map((p) => p.qrId);
-      if (ids.length) {
-        const { rows } = await pool().query(
-          "select id, qr_id from cobros where qr_id = any($1) and estado not in ('pagado', 'reembolsar')",
-          [ids],
-        );
-        for (const c of rows) {
-          await revisarCobro(c.id, c.qr_id);
-          conciliados++;
-        }
-      }
+      conciliados = await conciliar(ahora);
     } catch (e) {
       if (!(e instanceof ErrorBanco)) throw e;
     }
   }
   return { consultados, anulados, conciliados };
+}
+
+// Compara los pagos que el banco dice haber recibido con nuestros cobros.
+//  - Pago de un cobro que seguimos viendo pendiente → se confirma (consultando al banco).
+//  - Pago de un QR que NO conocemos → queda anotado como "pago_desconocido" para
+//    revisarlo a mano (dinero que entró y no sabemos de quién es).
+export async function conciliar(ahora = new Date()): Promise<number> {
+  const dias = [ahora];
+  if (new Date(ahora.getTime() - 4 * 3600_000).getUTCHours() === 0) dias.push(new Date(ahora.getTime() - 86_400_000));
+  let conciliados = 0;
+  for (const dia of dias) {
+    const pagos = await pagosDelDia(dia);
+    if (!pagos.length) continue;
+    const ids = pagos.map((p) => p.qrId);
+    const { rows } = await pool().query<{ id: string; qr_id: string; estado: string }>(
+      "select id, qr_id, estado from cobros where qr_id = any($1)",
+      [ids],
+    );
+    const conocidos = new Map(rows.map((r) => [r.qr_id, r]));
+    for (const p of pagos) {
+      const c = conocidos.get(p.qrId);
+      if (!c) {
+        // Se anota una sola vez por pago.
+        await pool().query(
+          `insert into auditoria (accion, detalle)
+           select 'pago_desconocido', $1::jsonb
+            where not exists (select 1 from auditoria where accion = 'pago_desconocido' and detalle->>'ref' = $2)`,
+          [JSON.stringify({ qr: p.qrId, ref: p.transactionId, monto: p.amount, moneda: p.currency }), p.transactionId],
+        );
+        log({ evento: "pago_desconocido", qr: p.qrId });
+        continue;
+      }
+      if (c.estado === "pagado" || c.estado === "reembolsar") continue;
+      await revisarCobro(c.id, c.qr_id);
+      conciliados++;
+    }
+  }
+  return conciliados;
 }
 
 // Pago simulado (solo pruebas): confirma el cobro como si el banco hubiera pagado.

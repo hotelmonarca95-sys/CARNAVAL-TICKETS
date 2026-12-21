@@ -2,14 +2,19 @@ import { pool } from "../../../server/db";
 import { ErrorApi } from "../../../server/errores";
 import { login } from "../../../server/esquemas";
 import { ruta, validar } from "../../../server/http";
+import { anotarIntentoIp, exigirCupoIp, ipDe } from "../../../server/ip";
 import { abrirSesion, cifrarPassword, verificarPassword } from "../../../server/sesion";
 
 const MAX_FALLOS = 8; // en 15 minutos, por usuario o correo
 let hashDeRelleno: Promise<string> | null = null;
 
-export const POST = ruta({ sesion: "ninguna" }, async ({ cuerpo }) => {
+export const POST = ruta({ sesion: "ninguna" }, async ({ req, cuerpo }) => {
   const d = validar(login, cuerpo);
   const db = pool();
+  // Además del freno por cuenta, un freno por conexión: quien prueba la misma
+  // contraseña contra muchas cuentas distintas también se detiene.
+  const ip = ipDe(req);
+  await exigirCupoIp(ip, "login_fallido");
 
   const fallos = await db.query(
     "select count(*)::int as n from intentos_login where clave = $1 and not exito and creado_en > now() - interval '15 minutes'",
@@ -31,6 +36,7 @@ export const POST = ruta({ sesion: "ninguna" }, async ({ cuerpo }) => {
 
   await db.query("insert into intentos_login (clave, exito) values ($1, $2)", [d.identificador, Boolean(u && correcto)]);
   if (!u || !correcto) {
+    await anotarIntentoIp(ip, "login_fallido");
     throw new ErrorApi(401, "CREDENCIALES_INVALIDAS", "Usuario o contraseña incorrectos.");
   }
 

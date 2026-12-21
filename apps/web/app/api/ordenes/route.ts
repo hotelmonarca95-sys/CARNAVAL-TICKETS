@@ -1,6 +1,7 @@
 import { pool, tx } from "../../server/db";
 import { nuevaOrden } from "../../server/esquemas";
 import { ruta, validar } from "../../server/http";
+import { latido } from "../../server/tareas";
 
 // Mi compra en curso (si hay una sin pagar y sin vencer), para poder retomarla o cancelarla.
 export const GET = ruta({}, async ({ usuario }) => {
@@ -16,6 +17,7 @@ export const GET = ruta({}, async ({ usuario }) => {
 // compra: si la solicitud se repite (doble clic, mala señal) devuelve la misma orden.
 export const POST = ruta({}, async ({ usuario, cuerpo }) => {
   const d = validar(nuevaOrden, cuerpo);
+  latido();
   const orden = await tx(usuario!.id, async (c) => {
     const r = await c.query("select reservar_asientos($1, $2, $3, $4) as id", [d.graderiaId, d.eventoId, d.asientos, d.clave]);
     const { rows } = await c.query(

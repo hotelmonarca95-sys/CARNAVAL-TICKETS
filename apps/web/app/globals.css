@@ -158,3 +158,11 @@
 .scrollbar-plano::-webkit-scrollbar-thumb:hover {
   background-color: #a08f8c;
 }
+
+/* Nada se sale del ancho de la pantalla en el celular (antes un adorno de la
+   portada hacía que la página se moviera de costado unos píxeles). "clip" no
+   cambia cómo se ve nada ni rompe los encabezados fijos. */
+html,
+body {
+  overflow-x: clip;
+}

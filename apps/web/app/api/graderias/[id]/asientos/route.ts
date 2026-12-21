@@ -2,6 +2,7 @@ import { pool } from "../../../../server/db";
 import { ErrorApi } from "../../../../server/errores";
 import { evento, graderiaId } from "../../../../server/esquemas";
 import { ruta } from "../../../../server/http";
+import { latido } from "../../../../server/tareas";
 
 // Estado de los asientos de una gradería para un evento. Es público y no incluye
 // ningún dato de personas: solo si cada asiento está libre u ocupado y su precio.
@@ -35,6 +36,7 @@ export const GET = ruta<{ id: string }>({ sesion: "ninguna" }, async ({ req, par
   const ev = evento.safeParse(new URL(req.url).searchParams.get("evento"));
   if (!id.success || !ev.success) throw new ErrorApi(400, "DATOS_INVALIDOS", "Gradería o evento no válidos.");
 
+  latido();
   const clave = `${id.data}|${ev.data}`;
   const ahora = Date.now();
   let guardado = memoria.get(clave);

@@ -14,9 +14,11 @@ const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
 const suf = Date.now().toString(36);
 
 const p = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s.length ? Math.round(s[Math.min(s.length - 1, Math.floor(q * s.length))]) : 0; };
+const chequeos = [];
 const resumen = (nombre, tiempos, estados, ms) => {
   const cuenta = {};
   for (const e of estados) cuenta[e] = (cuenta[e] ?? 0) + 1;
+  chequeos.push([!Object.keys(cuenta).some((k) => /^5|sin respuesta/.test(k)), `${nombre}: sin errores del servidor`]);
   console.log(`${nombre}: ${tiempos.length} solicitudes en ${(ms / 1000).toFixed(1)} s (${Math.round(tiempos.length / (ms / 1000))}/s) · ` +
     `mediana ${p(tiempos, 0.5)} ms · p95 ${p(tiempos, 0.95)} ms · máx ${p(tiempos, 1)} ms · respuestas ${JSON.stringify(cuenta)}`);
   return cuenta;
@@ -114,4 +116,9 @@ const { rows } = await db.query(`select
   (select count(*) from asientos where graderia_id = $1 and evento = 'carnaval' and estado = 'vendido')::int as vendidos,
   (select count(*) from entradas)::int as entradas`, [G]);
 console.log(`\nReglas: asientos con dos entradas = ${rows[0].dobles} · vendidos sin entrada = ${rows[0].sin_entrada} · vendidos en ${G} = ${rows[0].vendidos} · entradas = ${rows[0].entradas}`);
+chequeos.push([rows[0].dobles === 0, "ningún asiento con dos entradas"], [rows[0].sin_entrada === 0, "ningún asiento vendido sin entrada"]);
+for (const [c, n] of chequeos) console.log((c ? "OK    " : "FALLO ") + n);
 await db.end();
+const bien = chequeos.filter(([c]) => c).length;
+console.log(`\n${bien} de ${chequeos.length} pruebas pasaron`);
+process.exit(bien === chequeos.length ? 0 : 1);

@@ -83,11 +83,27 @@ Los errores responden `{ "error": { "codigo": "...", "mensaje": "..." } }`. El `
 
 Ninguna de estas pruebas debe correr contra la base de producción: crean usuarios y compras.
 
+**Todo con un solo comando** (desde `apps/web`):
+
+```sh
+bun run pruebas          # API, seguridad, pagos, dinero y reglas (≈ 3 min con compilación)
+bun run pruebas:todo     # además navegador (computadora, celular, pago) y 300 compras a la vez
+```
+
+`db/pruebas/todo.mjs` crea dos bases desechables (`ct_prueba_sim` y `ct_prueba_banco`), arranca el
+banco simulado y dos servidores (pago simulado y banco), corre todas las pruebas, revisa las reglas
+del dinero (`db/pruebas/invariantes-dinero.sql`) y de los asientos en ambas bases y muestra un
+resumen. Sale con código 1 si algo falla. GitHub corre lo mismo en cada cambio
+(`.github/workflows/pruebas.yml`). Variable `PG_ADMIN`: un PostgreSQL donde se puedan crear bases.
+
+Resultado del 21/12/2026: **315 de 315 comprobaciones**.
+
 | Prueba | Cómo se corre | Qué revisa |
 |---|---|---|
 | `db/pruebas/api.test.mjs` | `BASE=… DATABASE_URL=… node db/pruebas/api.test.mjs` | 54 casos: sesión, compra, QR, puerta, reventa, permisos, 60 personas por el mismo asiento |
 | `db/pruebas/api-seguridad.test.mjs` | igual, más `CRON_SECRET=…` | 66 casos: sesiones falsas o vencidas, inyección, otro sitio web, límites, datos de otra persona, carreras en reventa, vencimientos y pago tardío, cabeceras |
 | `db/pruebas/pagos-qr.test.mjs` | con `db/pruebas/banco-simulado.mjs` corriendo y el servidor apuntando a él (ver encabezados) | 42 casos: QR por el monto exacto, pago detectado sin aviso y con aviso, avisos falsos, monto distinto, vencimientos y anulación, pago tardío, reventa apartada, banco caído, token vencido, pestañas simultáneas |
+| `db/pruebas/dinero.test.mjs` | igual que pagos-qr | 39 casos: pago doble de la misma compra (se marca para devolver), pago a un QR desconocido (se anota), tareas sin reloj (una visita al plano vence y anula QR), límites por IP de registro e ingreso, cuenta creada con correo ajeno (Google la recupera), panel de dinero solo para administradores, reglas del dinero |
 | `db/pruebas/google.test.ts` | `bun run db/pruebas/google.test.ts` | 10 tokens de Google falsificados o vencidos |
 | `db/pruebas/carga/*.sql` + `*.pgbench` | ver el encabezado de `preparar.sql` | 200 compradores simultáneos sobre la base, reglas después, vencimientos |
 | `db/pruebas/carga/web.mjs` | `BASE=… DATABASE_URL=… PERSONAS=1500 node …` | plano bajo carga, 1.500 compras a la vez, 150 ingresos a la vez |
@@ -117,6 +133,9 @@ esperar ese segundo.
 | Administración: asignar graderías a dueños | Servidor |
 | Panel del dueño: zonas, precios, fases de venta, asientos reservados o eliminados | **Todavía en el navegador.** Lo que el dueño cambie ahí no llega al servidor ni a los compradores |
 | Reportes del dueño | **Sin datos.** Falta una ruta de ventas por gradería |
+| Lista de graderías (catálogo) | Sale del catálogo fijo: no muestra "agotado" según el servidor |
+| Recorrido "tiempo real" | Animación simulada, no conectada a una posición real |
+| Dinero por revisar (devoluciones, pagos desconocidos, reventas por pagar al vendedor) | Ruta `/api/admin/dinero` lista; falta su pantalla |
 
 El paquete `@repo/auth` ya no tiene usuarios fijos: `api()` es la única puerta hacia `/api`,
 `cargarSesion()` pregunta al servidor quién es el usuario y `requerirSesion(roles)` protege una página.
@@ -128,9 +147,12 @@ Otras pruebas: `bun run db/pruebas/google.test.ts` (10 casos del comprobador de 
 
 - **Panel del dueño y reportes** contra el servidor (zonas y precios ya tienen función en la base:
   `fijar_zona`; fases de venta y bloqueo de asientos todavía no).
-- **Pago real.** El aviso del banco o la pasarela debe llamar a `confirmar_pago` desde el servidor.
-  Hasta entonces el botón "Simular pago confirmado" solo funciona con `PAGOS_SIMULADOS=1`.
-- **Tarea programada.** Llamar a `/api/cron/liberar` cada minuto con `CRON_SECRET`.
+- **Pago real.** Integración con Banco Económico lista y probada contra el simulador; el banco
+  bloquea la conexión desde Vercel (403 de Incapsula) hasta que registre una IP fija.
+- **Tarea programada.** Llamar a `/api/cron/liberar` cada minuto con `CRON_SECRET` (Vercel Pro o
+  un servicio de reloj externo). Mientras tanto las mismas tareas corren con el movimiento de la
+  página (`app/server/tareas.ts`), como mucho una vez cada 30 s.
 - **Recuperación de contraseña y verificación de celular.**
-- **Freno de registros masivos.** El login ya limita intentos; el registro aún no.
+- **Antes de vender de verdad:** `VENTA_REAL=1` en Vercel (el pago simulado queda imposible),
+  borrar `PAGOS_SIMULADOS`, base de datos nueva (sin compras de prueba).
 - **Crear dueños desde la pantalla de administración.** Hoy se crean con `db/crear-usuario.mjs`.

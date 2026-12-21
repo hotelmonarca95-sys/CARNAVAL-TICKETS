@@ -8,7 +8,9 @@
     "build": "node db/migrar.mjs && next build",
     "start": "next start",
     "lint": "eslint --max-warnings 0",
-    "check-types": "next typegen && tsc --noEmit"
+    "check-types": "next typegen && tsc --noEmit",
+    "pruebas": "node db/pruebas/todo.mjs",
+    "pruebas:todo": "node db/pruebas/todo.mjs --navegador --carga"
   },
   "dependencies": {
     "@repo/auth": "workspace:*",

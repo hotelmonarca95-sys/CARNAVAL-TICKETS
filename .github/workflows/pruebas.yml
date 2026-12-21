@@ -1,0 +1,44 @@
+# Corre TODAS las pruebas en cada cambio que se sube a GitHub.
+# Usa una base de datos y un banco simulados que se crean y se tiran en cada
+# corrida: nunca toca producción ni usa datos reales del banco.
+name: Pruebas
+
+on:
+  push:
+    branches: [backend-seguro, main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Instalar dependencias
+        run: bun install --frozen-lockfile
+      - name: Revisar tipos y estilo del código
+        working-directory: apps/web
+        run: npx tsc --noEmit && npx eslint app/server app/api --max-warnings 0
+      - name: Todas las pruebas (API, seguridad, pagos, dinero, carga y reglas)
+        working-directory: apps/web
+        env:
+          PG_ADMIN: postgresql://postgres:postgres@localhost:5432/postgres
+        run: node db/pruebas/todo.mjs --carga
