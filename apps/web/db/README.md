@@ -4,6 +4,12 @@ Las rutas del servidor viven en `app/api/` y hablan con PostgreSQL. Las reglas d
 (un asiento se vende una sola vez, QR firmado, reventa con tope) están dentro de la base
 de datos, en `db/migrations/`, así que se cumplen aunque el código de la web tenga un error.
 
+## Instalación automática
+
+`bun run build` corre primero `db/migrar.mjs`, que aplica una sola vez cada archivo de
+`db/migrations/` y la carga de graderías (lleva la cuenta en la tabla `migraciones`). En Vercel
+basta con conectar la base de datos al proyecto: cada publicación deja la base al día.
+
 ## Puesta en marcha en local
 
 ```sh
