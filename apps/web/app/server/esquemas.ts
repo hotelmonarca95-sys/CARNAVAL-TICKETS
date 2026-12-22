@@ -63,3 +63,21 @@ export const accionAsiento = z.discriminatedUnion("accion", [
   z.object({ accion: z.literal("reservar"), numero: numeroAsiento, evento }).strict(),
   z.object({ accion: z.literal("liberar"), numero: numeroAsiento, evento }).strict(),
 ]);
+
+// ---- Cuenta para recibir pagos y liquidaciones ----
+export const miCuenta = z.object({
+  banco: z.string().trim().min(2).max(60),
+  titular: z.string().trim().min(2).max(80),
+  numero: z.string().trim().regex(/^[0-9 -]{6,30}$/),
+  password: z.string().min(1).max(200).optional(),
+}).strict();
+export const condiciones = z.object({
+  comisionPct: z.number().min(0).max(50),
+  retencionPct: z.number().min(0).max(100),
+}).strict();
+export const nuevaLiquidacion = z.object({ graderiaId, tipo: z.enum(["ventas", "retencion"]) }).strict();
+export const accionLiquidacion = z.discriminatedUnion("accion", [
+  z.object({ accion: z.literal("aprobar") }).strict(),
+  z.object({ accion: z.literal("pagada"), referencia: z.string().trim().min(3).max(80) }).strict(),
+  z.object({ accion: z.literal("anular"), motivo: z.string().trim().min(3).max(200) }).strict(),
+]);

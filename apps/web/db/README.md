@@ -114,7 +114,7 @@ del dinero (`db/pruebas/invariantes-dinero.sql`) y de los asientos en ambas base
 resumen. Sale con código 1 si algo falla. GitHub corre lo mismo en cada cambio
 (`.github/workflows/pruebas.yml`). Variable `PG_ADMIN`: un PostgreSQL donde se puedan crear bases.
 
-Resultado del 22/12/2026: **417 de 417 comprobaciones** (incluye 49 del panel del dueño y 48 de criptomonedas).
+Resultado del 22/12/2026: **490 de 490 comprobaciones** (incluye el panel del dueño, las liquidaciones y criptomonedas).
 
 | Prueba | Cómo se corre | Qué revisa |
 |---|---|---|
@@ -123,6 +123,7 @@ Resultado del 22/12/2026: **417 de 417 comprobaciones** (incluye 49 del panel de
 | `db/pruebas/pagos-qr.test.mjs` | con `db/pruebas/banco-simulado.mjs` corriendo y el servidor apuntando a él (ver encabezados) | 42 casos: QR por el monto exacto, pago detectado sin aviso y con aviso, avisos falsos, monto distinto, vencimientos y anulación, pago tardío, reventa apartada, banco caído, token vencido, pestañas simultáneas |
 | `db/pruebas/dinero.test.mjs` | igual que pagos-qr | 39 casos: pago doble de la misma compra (se marca para devolver), pago a un QR desconocido (se anota), tareas sin reloj (una visita al plano vence y anula QR), límites por IP de registro e ingreso, cuenta creada con correo ajeno (Google la recupera), panel de dinero solo para administradores, reglas del dinero |
 | `db/pruebas/panel.test.mjs` | igual que api.test | 49 casos: solo el dueño de cada gradería (o un administrador) cambia su configuración; fase con precio propio que el comprador paga; asientos fuera de fase, futuros o cerrados al finalizar no se venden; asiento roto en los dos eventos; asiento guardado por el dueño una sola vez por evento; zonas que cubren toda la gradería y cambian el precio; auditoría |
+| `db/pruebas/liquidaciones.test.mjs` | igual que api.test | 53 casos: cálculo (ventas − costo del medio − comisión − retención), cuenta bancaria con contraseña y verificada por un administrador (nunca se muestra entera salvo para transferir una liquidación aprobada), doble firma, cuenta cambiada a mitad de camino, cada compra se liquida una sola vez, devolución de la retención, lo que ve cada dueño |
 | `db/pruebas/cripto.test.mjs` | con `db/pruebas/cripto-simulado.mjs` y el banco simulado | 48 casos: USDT/USDC/Bitcoin/Lightning, monto fijo aunque cambie el precio, confirmaciones de red, avisos con firma falsa, pagó de menos/de más, red equivocada, pago tardío, cambio de QR a cripto, reglas del dinero |
 | `db/pruebas/google.test.ts` | `bun run db/pruebas/google.test.ts` | 10 tokens de Google falsificados o vencidos |
 | `db/pruebas/carga/*.sql` + `*.pgbench` | ver el encabezado de `preparar.sql` | 200 compradores simultáneos sobre la base, reglas después, vencimientos |
@@ -165,8 +166,9 @@ Otras pruebas: `bun run db/pruebas/google.test.ts` (10 casos del comprobador de 
 
 ## Lo que falta
 
-- **Reportes del dueño y liquidaciones** contra el servidor (ventas por gradería, cuánto se le
-  transfiere a cada dueño).
+- **Pantallas de liquidaciones** (administrador) y de cuenta bancaria y reportes (dueño). Las rutas
+  ya existen: `/api/admin/liquidaciones`, `/api/admin/condiciones/:graderia`,
+  `/api/admin/cuentas/:usuario/verificar`, `/api/mi-cuenta`, `/api/mis-liquidaciones`.
 - **Pago real.** Integración con Banco Económico lista y probada contra el simulador; el banco
   bloquea la conexión desde Vercel (403 de Incapsula) hasta que registre una IP fija.
 - **Tarea programada.** Llamar a `/api/cron/liberar` cada minuto con `CRON_SECRET` (Vercel Pro o

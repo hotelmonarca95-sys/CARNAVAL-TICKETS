@@ -33,4 +33,14 @@ union all select 'vendido sin entrada', count(*)
 union all select 'total de compra distinto de la suma de sus asientos', count(*)
   from ordenes o where o.total_bs <> (select sum(precio_bs) from orden_asientos where orden_id = o.id)
 union all select 'dos cobros vivos para la misma compra', count(*)
-  from (select orden_id from cobros where estado = 'creado' and orden_id is not null group by 1 having count(*) > 1) t;
+  from (select orden_id from cobros where estado = 'creado' and orden_id is not null group by 1 having count(*) > 1) t
+union all select 'compra liquidada al dueño que no está pagada', count(*)
+  from liquidacion_ordenes lo join ordenes o on o.id = lo.orden_id where o.estado <> 'pagada'
+union all select 'liquidación de ventas que no suma sus compras', count(*)
+  from liquidaciones l
+ where l.tipo = 'ventas' and l.estado <> 'anulada'
+   and l.ventas_bs <> (select coalesce(sum(monto_bs), 0) from liquidacion_ordenes where liquidacion_id = l.id)
+union all select 'liquidación aprobada o pagada por quien la preparó', count(*)
+  from liquidaciones where aprobada_por = preparada_por
+union all select 'liquidación pagada sin referencia de la transferencia', count(*)
+  from liquidaciones where estado = 'pagada' and coalesce(referencia_pago, '') = '';
