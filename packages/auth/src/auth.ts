@@ -25,7 +25,7 @@ export class ApiError extends Error {
 // Única puerta de la app hacia el servidor (/api/...). La sesión viaja en una
 // cookie HttpOnly que el navegador adjunta solo: el código de la página nunca
 // ve ni guarda el token.
-export async function api<T>(metodo: 'GET' | 'POST' | 'DELETE', ruta: string, cuerpo?: unknown): Promise<T> {
+export async function api<T>(metodo: 'GET' | 'POST' | 'PUT' | 'DELETE', ruta: string, cuerpo?: unknown): Promise<T> {
   let respuesta: Response;
   try {
     respuesta = await fetch(ruta, {

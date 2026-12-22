@@ -114,7 +114,7 @@ del dinero (`db/pruebas/invariantes-dinero.sql`) y de los asientos en ambas base
 resumen. Sale con código 1 si algo falla. GitHub corre lo mismo en cada cambio
 (`.github/workflows/pruebas.yml`). Variable `PG_ADMIN`: un PostgreSQL donde se puedan crear bases.
 
-Resultado del 21/12/2026: **363 de 363 comprobaciones** (incluye 48 de criptomonedas).
+Resultado del 22/12/2026: **417 de 417 comprobaciones** (incluye 49 del panel del dueño y 48 de criptomonedas).
 
 | Prueba | Cómo se corre | Qué revisa |
 |---|---|---|
@@ -122,11 +122,12 @@ Resultado del 21/12/2026: **363 de 363 comprobaciones** (incluye 48 de criptomon
 | `db/pruebas/api-seguridad.test.mjs` | igual, más `CRON_SECRET=…` | 66 casos: sesiones falsas o vencidas, inyección, otro sitio web, límites, datos de otra persona, carreras en reventa, vencimientos y pago tardío, cabeceras |
 | `db/pruebas/pagos-qr.test.mjs` | con `db/pruebas/banco-simulado.mjs` corriendo y el servidor apuntando a él (ver encabezados) | 42 casos: QR por el monto exacto, pago detectado sin aviso y con aviso, avisos falsos, monto distinto, vencimientos y anulación, pago tardío, reventa apartada, banco caído, token vencido, pestañas simultáneas |
 | `db/pruebas/dinero.test.mjs` | igual que pagos-qr | 39 casos: pago doble de la misma compra (se marca para devolver), pago a un QR desconocido (se anota), tareas sin reloj (una visita al plano vence y anula QR), límites por IP de registro e ingreso, cuenta creada con correo ajeno (Google la recupera), panel de dinero solo para administradores, reglas del dinero |
+| `db/pruebas/panel.test.mjs` | igual que api.test | 49 casos: solo el dueño de cada gradería (o un administrador) cambia su configuración; fase con precio propio que el comprador paga; asientos fuera de fase, futuros o cerrados al finalizar no se venden; asiento roto en los dos eventos; asiento guardado por el dueño una sola vez por evento; zonas que cubren toda la gradería y cambian el precio; auditoría |
 | `db/pruebas/cripto.test.mjs` | con `db/pruebas/cripto-simulado.mjs` y el banco simulado | 48 casos: USDT/USDC/Bitcoin/Lightning, monto fijo aunque cambie el precio, confirmaciones de red, avisos con firma falsa, pagó de menos/de más, red equivocada, pago tardío, cambio de QR a cripto, reglas del dinero |
 | `db/pruebas/google.test.ts` | `bun run db/pruebas/google.test.ts` | 10 tokens de Google falsificados o vencidos |
 | `db/pruebas/carga/*.sql` + `*.pgbench` | ver el encabezado de `preparar.sql` | 200 compradores simultáneos sobre la base, reglas después, vencimientos |
 | `db/pruebas/carga/web.mjs` | `BASE=… DATABASE_URL=… PERSONAS=1500 node …` | plano bajo carga, 1.500 compras a la vez, 150 ingresos a la vez |
-| `db/pruebas/navegador/*.py` | Playwright (`B=… DBN=… python3 …`) | recorrido completo en computadora (24), en celular (17) y pago con QR del banco simulado (12) |
+| `db/pruebas/navegador/*.py` | Playwright (`B=… DBN=… python3 …`) | recorrido completo en computadora (29, incluye crear una fase y guardar un asiento desde el panel), en celular (17) y pago con QR del banco simulado (12) |
 
 Los servidores de prueba deben correr con `PAGOS_SIMULADOS=1`. El plano de asientos se comparte
 1 segundo entre visitas simultáneas, así que una prueba que compra y enseguida mira el plano debe
@@ -150,7 +151,7 @@ esperar ese segundo.
 | Reventa (publicar, comprar) | Servidor |
 | Verificar entrada (puerta) | Servidor |
 | Administración: asignar graderías a dueños | Servidor |
-| Panel del dueño: zonas, precios, fases de venta, asientos reservados o eliminados | **Todavía en el navegador.** Lo que el dueño cambie ahí no llega al servidor ni a los compradores |
+| Panel del dueño: zonas, precios, fases de venta, asientos reservados o eliminados | Servidor (`plano_venta()` decide qué se vende y a qué precio; lo usan el plano y `reservar_asientos`) |
 | Reportes del dueño | **Sin datos.** Falta una ruta de ventas por gradería |
 | Lista de graderías (catálogo) | Sale del catálogo fijo: no muestra "agotado" según el servidor |
 | Recorrido "tiempo real" | Animación simulada, no conectada a una posición real |
@@ -164,8 +165,8 @@ Otras pruebas: `bun run db/pruebas/google.test.ts` (10 casos del comprobador de 
 
 ## Lo que falta
 
-- **Panel del dueño y reportes** contra el servidor (zonas y precios ya tienen función en la base:
-  `fijar_zona`; fases de venta y bloqueo de asientos todavía no).
+- **Reportes del dueño y liquidaciones** contra el servidor (ventas por gradería, cuánto se le
+  transfiere a cada dueño).
 - **Pago real.** Integración con Banco Económico lista y probada contra el simulador; el banco
   bloquea la conexión desde Vercel (403 de Incapsula) hasta que registre una IP fija.
 - **Tarea programada.** Llamar a `/api/cron/liberar` cada minuto con `CRON_SECRET` (Vercel Pro o

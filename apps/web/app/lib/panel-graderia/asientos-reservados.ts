@@ -2,59 +2,59 @@ import type { Graderia } from "../../../../../packages/types/graderia";
 import type { Asiento } from "../../../../../packages/types/asiento";
 import { EVENTOS, type EventoId } from "../../../../../packages/types/evento";
 import { claveAsiento } from "./disponibilidad";
+import { graderias as catalogo } from "../compra/enriquecer-graderias";
 
-const STORAGE_KEY = "tickest_asientos_reservados";
+function zonaDelCatalogo(graderiaId: string, numero: string): string {
+  const base = catalogo.find((graderia) => graderia.id === graderiaId);
+  for (const zona of base?.zonas ?? []) if (zona.asientos.some((a) => a.numero === numero)) return zona.id;
+  return "z1";
+}
+
+import { editar, enviar, eventoDe, numeroDeClave } from "./servidor";
 
 export type RegistroReserva = {
   reservado: boolean;
-  // El dueño solo puede reservar un asiento UNA vez por evento (ver
-  // comentario original en packages/types/asiento.ts, campo
-  // reservaUnicaUsada). Queda en true para siempre apenas se reserva, incluso
-  // después de liberarlo — a diferencia de "eliminar asientos"
-  // (lib/panel-graderia/asientos-eliminados.ts), que no tiene este límite.
+  // El dueño solo puede reservar un asiento UNA vez por evento. Queda en true
+  // para siempre apenas se reserva, incluso después de liberarlo. Lo controla
+  // el servidor (ver servidor.ts).
   reservaUnicaUsada: boolean;
 };
 
-// Una entrada por gradería Y evento: reservar un asiento para Primer Convite
-// no lo bloquea para Carnaval de Oruro, ni viceversa.
-type Almacen = Record<string, Record<string, RegistroReserva>>;
-
-function claveAlmacen(graderiaId: string, eventoId: EventoId): string {
-  return `${graderiaId}:${eventoId}`;
-}
-
-function leerAlmacen(): Almacen {
-  if (typeof window === "undefined") return {};
-  const raw = localStorage.getItem(STORAGE_KEY);
-  return raw ? JSON.parse(raw) : {};
-}
-
-function guardarAlmacen(almacen: Almacen): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(almacen));
-}
-
+// Por gradería Y evento, con clave "zonaId:numero" como usa el panel.
 export function leerAsientosReservados(graderiaId: string, eventoId: EventoId): Record<string, RegistroReserva> {
-  return leerAlmacen()[claveAlmacen(graderiaId, eventoId)] ?? {};
+  const reservados = eventoDe(graderiaId, eventoId).reservados;
+  const resultado: Record<string, RegistroReserva> = {};
+  const porNumero = new Map(Object.entries(reservados));
+  if (porNumero.size === 0) return resultado;
+  // Las claves llevan la zona vigente de cada asiento.
+  const zonas = eventoDe(graderiaId, eventoId).zonas;
+  const zonaDe = new Map<string, string>();
+  if (zonas) for (const zona of zonas) for (const numero of zona.numeros) zonaDe.set(numero, zona.id);
+  for (const [numero, reg] of porNumero) {
+    const zonaId = zonaDe.get(numero) ?? zonaDelCatalogo(graderiaId, numero);
+    resultado[claveAsiento(zonaId, numero)] = reg;
+  }
+  return resultado;
 }
 
 export function reservarAsiento(graderiaId: string, eventoId: EventoId, clave: string): void {
-  const almacen = leerAlmacen();
-  const claveAlm = claveAlmacen(graderiaId, eventoId);
-  const graderia = almacen[claveAlm] ?? {};
-  if (graderia[clave]?.reservaUnicaUsada) return;
-  graderia[clave] = { reservado: true, reservaUnicaUsada: true };
-  almacen[claveAlm] = graderia;
-  guardarAlmacen(almacen);
+  const numero = numeroDeClave(clave);
+  const actual = eventoDe(graderiaId, eventoId).reservados[numero];
+  if (actual?.reservaUnicaUsada) return;
+  editar(graderiaId, (c) => {
+    c.eventos[eventoId].reservados[numero] = { reservado: true, reservaUnicaUsada: true };
+  });
+  void enviar(graderiaId, "POST", "/asientos", { accion: "reservar", numero, evento: eventoId });
 }
 
 export function liberarAsiento(graderiaId: string, eventoId: EventoId, clave: string): void {
-  const almacen = leerAlmacen();
-  const claveAlm = claveAlmacen(graderiaId, eventoId);
-  const graderia = almacen[claveAlm];
-  const existente = graderia?.[clave];
-  if (!graderia || !existente) return;
-  graderia[clave] = { ...existente, reservado: false };
-  guardarAlmacen(almacen);
+  const numero = numeroDeClave(clave);
+  const actual = eventoDe(graderiaId, eventoId).reservados[numero];
+  if (!actual) return;
+  editar(graderiaId, (c) => {
+    c.eventos[eventoId].reservados[numero] = { ...actual, reservado: false };
+  });
+  void enviar(graderiaId, "POST", "/asientos", { accion: "liberar", numero, evento: eventoId });
 }
 
 // Se aplica igual que las demás capas: un asiento reservado por el dueño

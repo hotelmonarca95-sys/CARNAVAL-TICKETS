@@ -4,40 +4,36 @@ import type { Zona } from "../../../../../packages/types/zona";
 import type { Asiento } from "../../../../../packages/types/asiento";
 import { EVENTO_POR_DEFECTO, type EventoId } from "../../../../../packages/types/evento";
 
-const STORAGE_KEY = "tickest_zonas_graderia";
+import { celdaANumero, editar, enviar, eventoDe, numeroACelda } from "./servidor";
+
 const LETRAS = "ABCDEFGHI".split("");
 
-// Una entrada por gradería Y evento: el dueño puede definir zonas (y por lo
-// tanto precios) distintos para Primer Convite y Carnaval de Oruro.
-type Almacen = Record<string, ZoneDraft[]>;
-
-function claveAlmacen(graderiaId: string, eventoId: EventoId): string {
-  return `${graderiaId}:${eventoId}`;
-}
-
-function leerAlmacen(): Almacen {
-  if (typeof window === "undefined") return {};
-  const raw = localStorage.getItem(STORAGE_KEY);
-  return raw ? JSON.parse(raw) : {};
-}
-
-function guardarAlmacen(almacen: Almacen): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(almacen));
-}
-
+// Las zonas que definió el dueño (por gradería Y evento) vienen del servidor
+// (ver servidor.ts). Sin zonas propias se usan las del catálogo.
 export function leerZonasEditadas(graderiaId: string, eventoId: EventoId): ZoneDraft[] | undefined {
-  const draft = leerAlmacen()[claveAlmacen(graderiaId, eventoId)];
-  // Si quedó guardado en el formato viejo (rectángulo: filaInicio/filaFin/...
-  // en vez de celdas), lo tratamos como si no hubiera draft en vez de
-  // romper: no se migra automáticamente, ver nota en aplicarZonasEditadas.
-  if (!draft || draft.some((zona) => !Array.isArray(zona.celdas))) return undefined;
-  return draft;
+  const zonas = eventoDe(graderiaId, eventoId).zonas;
+  if (!zonas) return undefined;
+  return zonas.map((zona) => ({
+    id: zona.id,
+    nombre: zona.nombre,
+    color: zona.color,
+    precio: zona.precio,
+    celdas: zona.numeros.map(numeroACelda),
+  }));
 }
 
 export function guardarZonasEditadas(graderiaId: string, eventoId: EventoId, zonas: ZoneDraft[]): void {
-  const almacen = leerAlmacen();
-  almacen[claveAlmacen(graderiaId, eventoId)] = zonas;
-  guardarAlmacen(almacen);
+  const conNumeros = zonas.map((zona) => ({
+    id: zona.id,
+    nombre: zona.nombre,
+    color: zona.color,
+    precio: zona.precio,
+    numeros: zona.celdas.map(celdaANumero),
+  }));
+  editar(graderiaId, (c) => {
+    c.eventos[eventoId].zonas = conNumeros;
+  });
+  void enviar(graderiaId, "PUT", "/zonas", { evento: eventoId, zonas: conNumeros });
 }
 
 // Deriva la lista de celdas de una zona ya existente, a partir de sus
@@ -91,11 +87,8 @@ function zonaDesdeDraft(zona: ZoneDraft, orden: number): Zona {
 // colorMapa. capacidad no se toca: EditorZonas exige cubrir el 100% de la
 // grilla al guardar, así que la suma de asientos siempre coincide.
 //
-// Nota: redefinir zonas genera zona.id nuevos, lo que deja huérfanas las
-// fases de venta / eliminaciones de asientos creadas contra los zonaId:numero
-// anteriores (ver disponibilidad.ts / asientos-eliminados.ts). No se migran
-// automáticamente — es una demo sobre localStorage, así que si el dueño
-// redefine zonas tiene que volver a crear sus fases y remarcar eliminaciones.
+// Las fases, cierres y reservas se guardan en el servidor por NÚMERO de
+// asiento, así que redefinir zonas no las deja huérfanas.
 //
 // A diferencia de las capas de disponibilidad (fases/reservas), acá no hay
 // forma sensata de "combinar" dos layouts de zonas distintos si no se pasa

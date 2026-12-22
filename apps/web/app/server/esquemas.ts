@@ -34,3 +34,32 @@ export const verificar = z.object({
 
 export const nuevaReventa = z.object({ entradaId: uuid, precio: z.number().positive().max(100000) });
 export const asignacion = z.object({ graderiaId, duenoId: uuid.nullable() });
+
+// ---- Panel del dueño de gradería ----
+const fecha = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((t) => !Number.isNaN(Date.parse(t + "T00:00:00Z")), "fecha");
+const numeros = z.array(numeroAsiento).max(5000);
+const precio = z.number().nonnegative().max(100000);
+export const guardarZonas = z.object({
+  evento,
+  zonas: z.array(z.object({
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+    nombre: z.string().trim().min(1).max(60),
+    color: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+    precio,
+    numeros: numeros.min(1),
+  }).strict()).min(1).max(30),
+}).strict();
+export const faseVenta = z.object({
+  evento,
+  nombre: z.string().trim().min(1).max(80),
+  fechaInicio: fecha,
+  fechaFin: fecha,
+  precioVenta: precio.positive().nullable().optional(),
+  numeros: numeros.min(1),
+}).strict().refine((f) => f.fechaFin >= f.fechaInicio, { message: "fechas" });
+export const accionAsiento = z.discriminatedUnion("accion", [
+  z.object({ accion: z.literal("inhabilitar"), numero: numeroAsiento, motivo: z.string().trim().min(1).max(200) }).strict(),
+  z.object({ accion: z.literal("habilitar"), numero: numeroAsiento }).strict(),
+  z.object({ accion: z.literal("reservar"), numero: numeroAsiento, evento }).strict(),
+  z.object({ accion: z.literal("liberar"), numero: numeroAsiento, evento }).strict(),
+]);

@@ -11,6 +11,7 @@ import { aplicarAsientosEliminados } from "../panel-graderia/asientos-eliminados
 import { aplicarAsientosReservados } from "../panel-graderia/asientos-reservados";
 import { aplicarReventaActiva } from "../reventa/reventa";
 import { leerAsignaciones } from "../admin/asignaciones";
+import { cargarConfiguracion } from "../panel-graderia/servidor";
 import { api } from "@repo/auth";
 import type { EstadoAsiento } from "../../../../../packages/types/asiento";
 
@@ -82,11 +83,17 @@ export function useGraderias(
   const [cargando, setCargando] = useState(true);
 
   useEffect(() => {
+    let vigente = true;
+    // Graderías cuya configuración hace falta traer del servidor: la que se
+    // está comprando, o las que administra esta cuenta (panel, reportes).
+    const ids = () => (graderiaId ? [graderiaId] : graderiaId === null ? [] : Object.keys(leerAsignaciones()));
+
     function recalcular() {
+      if (!vigente) return;
       try {
         setGraderias(calcularGraderias(eventoId, graderiaId));
       } catch (error) {
-        console.error("No se pudo leer la disponibilidad guardada; se muestra el catálogo base.", error);
+        console.error("No se pudo calcular la disponibilidad; se muestra el catálogo base.", error);
         const catalogoBase =
           graderiaId === null
             ? []
@@ -98,13 +105,25 @@ export function useGraderias(
         setCargando(false);
       }
     }
+    // soloFaltantes: tras un cambio de asignaciones solo se piden las nuevas.
+    async function traerYRecalcular(soloFaltantes: boolean) {
+      await cargarConfiguracion(ids(), soloFaltantes).catch((e) =>
+        console.error("No se pudo traer la configuración de las graderías.", e),
+      );
+      recalcular();
+    }
+    const alVolver = () => void traerYRecalcular(false);
+    const alCambiarAsignaciones = () => void traerYRecalcular(true);
 
-    recalcular();
-    window.addEventListener("storage", recalcular);
-    window.addEventListener("focus", recalcular);
+    void traerYRecalcular(false);
+    window.addEventListener("tickest:panel", recalcular);
+    window.addEventListener("storage", alCambiarAsignaciones);
+    window.addEventListener("focus", alVolver);
     return () => {
-      window.removeEventListener("storage", recalcular);
-      window.removeEventListener("focus", recalcular);
+      vigente = false;
+      window.removeEventListener("tickest:panel", recalcular);
+      window.removeEventListener("storage", alCambiarAsignaciones);
+      window.removeEventListener("focus", alVolver);
     };
   }, [eventoId, refreshKey, graderiaId]);
 
@@ -136,8 +155,10 @@ type AsientoServidor = {
   zonaId: string;
   zona: string;
   precio: number;
-  estado: "libre" | "retenido" | "vendido" | "bloqueado" | "reventa";
+  estado: "libre" | "retenido" | "vendido" | "bloqueado" | "reventa" | "reservado" | "inhabilitado";
+  motivo: string | null;
 };
+type ZonaServidor = { id: string; nombre: string; color: string; precio: number };
 
 const ESTADO_EN_PLANO: Record<AsientoServidor["estado"], EstadoAsiento> = {
   libre: "disponible",
@@ -146,6 +167,10 @@ const ESTADO_EN_PLANO: Record<AsientoServidor["estado"], EstadoAsiento> = {
   vendido: "ocupado",
   bloqueado: "inhabilitado",
   reventa: "revendido",
+  // el dueño de la gradería se lo guardó
+  reservado: "ocupado",
+  // roto, cerrado o fuera de la fase de venta del dueño
+  inhabilitado: "inhabilitado",
 };
 
 // Plano de UNA gradería para la venta: la forma (filas, columnas, zonas)
@@ -173,24 +198,55 @@ export function useGraderiaEnVenta(eventoId: EventoId, graderiaId: string): UseG
         return;
       }
       try {
-        const { asientos } = await api<{ asientos: AsientoServidor[] }>(
+        const { asientos, zonas: zonasDueno } = await api<{ asientos: AsientoServidor[]; zonas: ZonaServidor[] | null }>(
           "GET",
           `/api/graderias/${encodeURIComponent(graderiaId)}/asientos?evento=${eventoId}`,
         );
         if (!vigente) return;
         const porNumero = new Map(asientos.map((asiento) => [asiento.numero, asiento]));
-        const zonas = base.zonas.map((zona) => ({
-          ...zona,
-          asientos: zona.asientos.map((asiento) => {
-            const real = porNumero.get(asiento.numero);
-            // Un asiento que el servidor no conoce no se puede vender.
-            if (!real) return { ...asiento, estado: "inhabilitado" as const };
-            return { ...asiento, precio: real.precio, estado: ESTADO_EN_PLANO[real.estado] };
-          }),
-        }));
+        const conEstado = (asiento: Graderia["zonas"][number]["asientos"][number]) => {
+          const real = porNumero.get(asiento.numero);
+          // Un asiento que el servidor no conoce no se puede vender.
+          if (!real) return { ...asiento, estado: "inhabilitado" as const };
+          return {
+            ...asiento,
+            precio: real.precio,
+            estado: ESTADO_EN_PLANO[real.estado],
+            ...(real.motivo ? { motivoInhabilitado: real.motivo } : {}),
+          };
+        };
+        const zonas = zonasDueno
+          ? // El dueño redefinió las zonas: se agrupan los asientos del catálogo
+            // (que dan la forma) según la zona que dice el servidor.
+            zonasDueno.map((zona, indice) => {
+              const deZona = base.zonas
+                .flatMap((z) => z.asientos)
+                .filter((asiento) => porNumero.get(asiento.numero)?.zonaId === zona.id)
+                .map((asiento, orden) => ({ ...conEstado(asiento), orden: orden + 1 }));
+              return {
+                id: zona.id,
+                nombre: zona.nombre,
+                color: zona.color,
+                orden: indice + 1,
+                capacidad: deZona.length,
+                precioBase: zona.precio,
+                asientos: deZona,
+              };
+            })
+          : base.zonas.map((zona) => ({ ...zona, asientos: zona.asientos.map(conEstado) }));
         const hayAlgoEnVenta = zonas.some((zona) => zona.asientos.some((asiento) => asiento.estado === "disponible"));
         const estado = hayAlgoEnVenta ? "disponible" : base.estado === "disponible" ? "agotado" : base.estado;
-        setGraderias([{ ...base, zonas, estado }]);
+        const precios = zonas.map((zona) => zona.precioBase);
+        setGraderias([
+          {
+            ...base,
+            zonas,
+            estado,
+            ...(zonasDueno && precios.length
+              ? { precioMin: Math.min(...precios), precioMax: Math.max(...precios), colorMapa: zonas[0]!.color }
+              : {}),
+          },
+        ]);
         setError(null);
       } catch (e) {
         if (!vigente) return;

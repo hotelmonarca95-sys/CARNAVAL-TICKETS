@@ -190,6 +190,7 @@ try {
   correr("Comprobador de tokens de Google", "bun", ["run", "db/pruebas/google.test.ts"]);
   correr("API de punta a punta", "node", ["db/pruebas/api.test.mjs"], SIM);
   correr("Seguridad y casos raros", "node", ["db/pruebas/api-seguridad.test.mjs"], SIM);
+  correr("Panel del dueño: fases, precios, zonas, asientos rotos y guardados", "node", ["db/pruebas/panel.test.mjs"], SIM);
   correr("Pagos con QR del banco", "node", ["db/pruebas/pagos-qr.test.mjs"], BAN);
   correr("Dinero: pago doble, pagos desconocidos, tareas, límites, cuentas", "node", ["db/pruebas/dinero.test.mjs"], BAN);
   correr("Criptomonedas: USDT, USDC, Bitcoin y Lightning", "node", ["db/pruebas/cripto.test.mjs"], BAN);

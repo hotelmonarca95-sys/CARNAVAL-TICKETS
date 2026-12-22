@@ -2,31 +2,38 @@ import type { FaseDraft } from "../../../../../packages/types/graderiaDueno";
 import type { Graderia } from "../../../../../packages/types/graderia";
 import { EVENTOS, type EventoId } from "../../../../../packages/types/evento";
 
-const STORAGE_KEY = "tickest_disponibilidad_graderia";
+import { graderias as catalogo } from "../compra/enriquecer-graderias";
+import { editar, enviar, eventoDe, numeroDeClave } from "./servidor";
 
 type Disponibilidad = {
   fases: FaseDraft[];
   asientosNoDisponibles: string[];
 };
 
-// Una entrada por gradería Y evento: Primer Convite y Carnaval de Oruro se
-// venden por separado, así que cada uno tiene sus propias fases de venta.
-type Almacen = Record<string, Disponibilidad>;
-
-const VACIA: Disponibilidad = { fases: [], asientosNoDisponibles: [] };
-
-function claveAlmacen(graderiaId: string, eventoId: EventoId): string {
-  return `${graderiaId}:${eventoId}`;
+// Las fases de venta (por gradería Y evento) viven en el servidor, guardadas
+// por número de asiento. El panel trabaja con claves "zonaId:numero": aquí se
+// traducen usando las zonas vigentes (las del dueño o, si no tiene, las del
+// catálogo).
+function zonaDeNumero(graderiaId: string, eventoId: EventoId): Map<string, string> {
+  const mapa = new Map<string, string>();
+  const propias = eventoDe(graderiaId, eventoId).zonas;
+  if (propias) {
+    for (const zona of propias) for (const numero of zona.numeros) mapa.set(numero, zona.id);
+    return mapa;
+  }
+  const base = catalogo.find((graderia) => graderia.id === graderiaId);
+  for (const zona of base?.zonas ?? []) for (const asiento of zona.asientos) mapa.set(asiento.numero, zona.id);
+  return mapa;
 }
 
-function leerAlmacen(): Almacen {
-  if (typeof window === "undefined") return {};
-  const raw = localStorage.getItem(STORAGE_KEY);
-  return raw ? JSON.parse(raw) : {};
+function aClaves(numeros: string[], zonas: Map<string, string>): string[] {
+  return numeros.map((numero) => claveAsiento(zonas.get(numero) ?? "z1", numero));
 }
 
-function guardarAlmacen(almacen: Almacen): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(almacen));
+// Una fase recién creada tiene un id provisorio hasta que responde el servidor.
+const idsReales = new Map<string, Promise<string | null>>();
+async function idReal(faseId: string): Promise<string | null> {
+  return idsReales.get(faseId) ?? faseId;
 }
 
 // Clave estable de un asiento dentro de una gradería. No usamos Asiento.id
@@ -38,15 +45,46 @@ export function claveAsiento(zonaId: string, numero: string): string {
 }
 
 export function leerDisponibilidad(graderiaId: string, eventoId: EventoId): Disponibilidad {
-  return leerAlmacen()[claveAlmacen(graderiaId, eventoId)] ?? VACIA;
+  const ev = eventoDe(graderiaId, eventoId);
+  const zonas = zonaDeNumero(graderiaId, eventoId);
+  return {
+    fases: ev.fases.map((fase) => ({
+      id: fase.id,
+      nombre: fase.nombre,
+      fechaInicio: fase.fechaInicio,
+      fechaFin: fase.fechaFin,
+      asientos: aClaves(fase.numeros, zonas),
+      finalizada: fase.finalizada,
+      precioVenta: fase.precioVenta,
+    })),
+    asientosNoDisponibles: aClaves(ev.cerrados, zonas),
+  };
 }
 
 export function crearFase(graderiaId: string, eventoId: EventoId, fase: FaseDraft): void {
-  const almacen = leerAlmacen();
-  const clave = claveAlmacen(graderiaId, eventoId);
-  const actual = almacen[clave] ?? VACIA;
-  almacen[clave] = { ...actual, fases: [...actual.fases, fase] };
-  guardarAlmacen(almacen);
+  const numeros = fase.asientos.map(numeroDeClave);
+  editar(graderiaId, (c) => {
+    c.eventos[eventoId].fases.push({
+      id: fase.id,
+      nombre: fase.nombre,
+      fechaInicio: fase.fechaInicio,
+      fechaFin: fase.fechaFin,
+      precioVenta: fase.precioVenta ?? null,
+      finalizada: false,
+      numeros,
+    });
+  });
+  idsReales.set(
+    fase.id,
+    enviar<{ id: string }>(graderiaId, "POST", "/fases", {
+      evento: eventoId,
+      nombre: fase.nombre,
+      fechaInicio: fase.fechaInicio,
+      fechaFin: fase.fechaFin,
+      precioVenta: fase.precioVenta ?? null,
+      numeros,
+    }).then((r) => r?.id ?? null),
+  );
 }
 
 // No toca `id` ni `finalizada`: editar una fase no la reabre ni le cambia la
@@ -57,47 +95,51 @@ export function actualizarFase(
   faseId: string,
   cambios: Omit<FaseDraft, "id" | "finalizada">,
 ): void {
-  const almacen = leerAlmacen();
-  const clave = claveAlmacen(graderiaId, eventoId);
-  const actual = almacen[clave];
-  if (!actual) return;
-  almacen[clave] = {
-    ...actual,
-    fases: actual.fases.map((item) => (item.id === faseId ? { ...item, ...cambios } : item)),
-  };
-  guardarAlmacen(almacen);
+  const numeros = cambios.asientos.map(numeroDeClave);
+  editar(graderiaId, (c) => {
+    c.eventos[eventoId].fases = c.eventos[eventoId].fases.map((fase) =>
+      fase.id === faseId
+        ? { ...fase, nombre: cambios.nombre, fechaInicio: cambios.fechaInicio, fechaFin: cambios.fechaFin, precioVenta: cambios.precioVenta ?? null, numeros }
+        : fase,
+    );
+  });
+  void idReal(faseId).then((id) => {
+    if (!id) return;
+    void enviar(graderiaId, "PUT", `/fases/${id}`, {
+      evento: eventoId,
+      nombre: cambios.nombre,
+      fechaInicio: cambios.fechaInicio,
+      fechaFin: cambios.fechaFin,
+      precioVenta: cambios.precioVenta ?? null,
+      numeros,
+    });
+  });
 }
 
 export function finalizarFase(graderiaId: string, eventoId: EventoId, faseId: string): void {
-  const almacen = leerAlmacen();
-  const clave = claveAlmacen(graderiaId, eventoId);
-  const actual = almacen[clave];
-  const fase = actual?.fases.find((item) => item.id === faseId);
-  if (!actual || !fase) return;
-  almacen[clave] = {
-    fases: actual.fases.map((item) =>
-      item.id === faseId ? { ...item, finalizada: true } : item,
-    ),
-    asientosNoDisponibles: Array.from(
-      new Set([...actual.asientosNoDisponibles, ...fase.asientos]),
-    ),
-  };
-  guardarAlmacen(almacen);
+  editar(graderiaId, (c) => {
+    const ev = c.eventos[eventoId];
+    const fase = ev.fases.find((item) => item.id === faseId);
+    if (!fase) return;
+    fase.finalizada = true;
+    ev.cerrados = Array.from(new Set([...ev.cerrados, ...fase.numeros]));
+  });
+  void idReal(faseId).then((id) => {
+    if (id) void enviar(graderiaId, "POST", `/fases/${id}/finalizar`);
+  });
 }
 
 export function eliminarFase(graderiaId: string, eventoId: EventoId, faseId: string): void {
-  const almacen = leerAlmacen();
-  const clave = claveAlmacen(graderiaId, eventoId);
-  const actual = almacen[clave];
-  const fase = actual?.fases.find((item) => item.id === faseId);
-  if (!actual || !fase) return;
-  almacen[clave] = {
-    fases: actual.fases.filter((item) => item.id !== faseId),
-    asientosNoDisponibles: actual.asientosNoDisponibles.filter(
-      (clave) => !fase.asientos.includes(clave),
-    ),
-  };
-  guardarAlmacen(almacen);
+  editar(graderiaId, (c) => {
+    const ev = c.eventos[eventoId];
+    const fase = ev.fases.find((item) => item.id === faseId);
+    if (!fase) return;
+    ev.fases = ev.fases.filter((item) => item.id !== faseId);
+    ev.cerrados = ev.cerrados.filter((numero) => !fase.numeros.includes(numero));
+  });
+  void idReal(faseId).then((id) => {
+    if (id) void enviar(graderiaId, "DELETE", `/fases/${id}`);
+  });
 }
 
 // Fecha de HOY en el huso horario local, como "YYYY-MM-DD". No usar

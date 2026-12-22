@@ -588,6 +588,25 @@ export default function GestorVentas({ graderia, eventoId, onClose }: Props) {
     setReservados(leerAsientosReservados(graderia.id, eventoId));
   }
 
+  // Cada cambio se guarda en el servidor. Cuando responde (o lo rechaza,
+  // por ejemplo porque alguien acaba de comprar ese asiento) se vuelve a leer
+  // lo que quedó de verdad.
+  const [errorServidor, setErrorServidor] = useState("");
+  useEffect(() => {
+    const releer = () => {
+      setDisponibilidad(leerDisponibilidad(graderia.id, eventoId));
+      setEliminados(leerAsientosEliminados(graderia.id));
+      setReservados(leerAsientosReservados(graderia.id, eventoId));
+    };
+    const alError = (e: Event) => setErrorServidor((e as CustomEvent<string>).detail);
+    window.addEventListener("tickest:panel", releer);
+    window.addEventListener("tickest:panel-error", alError);
+    return () => {
+      window.removeEventListener("tickest:panel", releer);
+      window.removeEventListener("tickest:panel-error", alError);
+    };
+  }, [graderia.id, eventoId]);
+
   function calcularModoReserva(clave: string): "reservar" | "liberar" | "bloqueado" {
     const registro = reservados[clave];
     if (registro?.reservado) return "liberar";
@@ -731,6 +750,14 @@ export default function GestorVentas({ graderia, eventoId, onClose }: Props) {
             ×
           </button>
         </div>
+        {errorServidor && (
+          <div role="alert" className="flex items-start justify-between gap-4 border-b border-red-200 bg-red-50 px-6 py-3 text-sm font-semibold text-red-700 sm:px-8">
+            <span>No se guardó el último cambio: {errorServidor}</span>
+            <button onClick={() => setErrorServidor("")} className="shrink-0 text-red-700/70" aria-label="Cerrar aviso">
+              ×
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-3 border-b border-brand-200 px-6 sm:px-8">
           <button

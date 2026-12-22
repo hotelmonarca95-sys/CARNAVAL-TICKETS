@@ -2,6 +2,8 @@ import type { Graderia } from "../../../../../packages/types/graderia";
 import type { EventoId } from "../../../../../packages/types/evento";
 import { getComprasByGraderia } from "./compra";
 import { claveAsiento } from "../panel-graderia/disponibilidad";
+import { eventoDe } from "../panel-graderia/servidor";
+import { EVENTOS } from "../../../../../packages/types/evento";
 
 // Los asientos con una compra confirmada quedan "ocupado" en el catálogo,
 // para que dejen de aparecer disponibles para otros compradores. No se toca
@@ -18,21 +20,23 @@ import { claveAsiento } from "../panel-graderia/disponibilidad";
 // dueño/admin) se consideran ocupados si se vendieron para cualquiera.
 export function aplicarAsientosVendidos(graderia: Graderia, eventoId?: EventoId): Graderia {
   const compras = getComprasByGraderia(graderia.id, eventoId);
-  if (compras.length === 0) return graderia;
-
+  // Lo vendido (o que alguien está pagando) según el servidor, por número.
+  const ocupadosServidor = new Set(
+    (eventoId ? [eventoId] : EVENTOS.map((evento) => evento.id)).flatMap((ev) => eventoDe(graderia.id, ev).ocupados),
+  );
   const vendidos = new Set(
     compras.flatMap((compra) =>
       compra.asientos.map((asiento) => claveAsiento(asiento.zonaId, asiento.numero)),
     ),
   );
-  if (vendidos.size === 0) return graderia;
+  if (vendidos.size === 0 && ocupadosServidor.size === 0) return graderia;
 
   return {
     ...graderia,
     zonas: graderia.zonas.map((zona) => ({
       ...zona,
       asientos: zona.asientos.map((asiento) =>
-        vendidos.has(claveAsiento(zona.id, asiento.numero))
+        vendidos.has(claveAsiento(zona.id, asiento.numero)) || ocupadosServidor.has(asiento.numero)
           ? { ...asiento, estado: "ocupado" as const }
           : asiento,
       ),

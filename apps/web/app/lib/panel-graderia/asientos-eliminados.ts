@@ -1,56 +1,35 @@
 import type { Graderia } from "../../../../../packages/types/graderia";
 
-const STORAGE_KEY = "tickest_asientos_eliminados";
+import { configDe, editar, enviar } from "./servidor";
 
 export type RegistroAsiento = {
   eliminado: boolean;
   motivo: string | null;
 };
 
-// A propósito NO usa claveAsiento(zonaId, numero) como el resto de las capas
-// del panel: esto es sobre un defecto físico de la butaca (rota, vista
-// obstruida), no sobre la venta, así que es lo único que se comparte entre
-// Primer Convite y Carnaval de Oruro en vez de guardarse por evento. Como el
-// dueño puede redefinir las zonas de forma independiente por evento
-// (zonas-editadas.ts), zonaId ya NO es estable entre los dos — cada
-// redefinición genera ids nuevos. asiento.numero (fila+columna) sí lo es: no
-// depende de a qué zona quedó asignado el asiento, ni de en qué evento se
-// está mirando el plano.
-type Almacen = Record<string, Record<string, RegistroAsiento>>;
-
-function leerAlmacen(): Almacen {
-  if (typeof window === "undefined") return {};
-  const raw = localStorage.getItem(STORAGE_KEY);
-  return raw ? JSON.parse(raw) : {};
-}
-
-function guardarAlmacen(almacen: Almacen): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(almacen));
-}
-
+// Por número de asiento (fila+columna), no por zona: es un defecto físico de
+// la butaca, así que vale para Primer Convite y Carnaval a la vez. Vive en el
+// servidor (ver servidor.ts).
 export function leerAsientosEliminados(graderiaId: string): Record<string, RegistroAsiento> {
-  return leerAlmacen()[graderiaId] ?? {};
+  return Object.fromEntries(
+    Object.entries(configDe(graderiaId).inhabilitados).map(([numero, motivo]) => [numero, { eliminado: true, motivo }]),
+  );
 }
 
 // Sin límite de veces: un asiento puede eliminarse y volver a habilitarse
-// tantas veces como haga falta (ej. se rompe, se arregla, se rompe de
-// nuevo). La regla de "el dueño solo puede inhabilitar un asiento una vez"
-// que trae packages/types/asiento.ts (reservaUnicaUsada) es para la futura
-// función de reserva de asientos del dueño, no para esto.
+// tantas veces como haga falta (se rompe, se arregla, se rompe de nuevo).
 export function eliminarAsiento(graderiaId: string, numero: string, motivo: string): void {
-  const almacen = leerAlmacen();
-  const graderia = almacen[graderiaId] ?? {};
-  graderia[numero] = { eliminado: true, motivo };
-  almacen[graderiaId] = graderia;
-  guardarAlmacen(almacen);
+  editar(graderiaId, (c) => {
+    c.inhabilitados[numero] = motivo;
+  });
+  void enviar(graderiaId, "POST", "/asientos", { accion: "inhabilitar", numero, motivo });
 }
 
 export function habilitarAsiento(graderiaId: string, numero: string): void {
-  const almacen = leerAlmacen();
-  const graderia = almacen[graderiaId];
-  if (!graderia?.[numero]) return;
-  graderia[numero] = { eliminado: false, motivo: null };
-  guardarAlmacen(almacen);
+  editar(graderiaId, (c) => {
+    delete c.inhabilitados[numero];
+  });
+  void enviar(graderiaId, "POST", "/asientos", { accion: "habilitar", numero });
 }
 
 // Se aplica después de aplicarDisponibilidad(): una eliminación siempre

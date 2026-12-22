@@ -121,6 +121,40 @@ with sync_playwright() as p:
     r2=v.evaluate("(q)=>fetch('/api/verificar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({codigo:q})}).then(r=>r.json())", qrs_ana[0])
     r3=v.evaluate("(q)=>fetch('/api/verificar',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({codigo:q})}).then(r=>r.json())", qrs_ana[0])
     ok(r1.get('motivo')=='QR_ANULADO_POR_REVENTA' and r2.get('valido') is True and r3.get('motivo')=='YA_USADA', "puerta: QR revendido anulado, QR bueno entra una vez, la segunda no", [r1,r2,r3])
+    # --- el panel del dueño guarda en el servidor y el comprador lo ve ---
+    def plano_srv():
+        v.wait_for_timeout(1200)
+        return v.evaluate("fetch('/api/graderias/predio-212/asientos?evento=primerConvite',{cache:'no-store'}).then(r=>r.json())")['asientos']
+    v.goto(B+"/panel-graderia"); v.wait_for_selector("text=Experiencia Gold", timeout=60000); v.wait_for_timeout(2000)
+    v.locator("article:has-text('Experiencia Gold') button:has-text('Ventas')").first.click()
+    v.wait_for_selector("text=Crear fase de venta", timeout=20000); v.wait_for_timeout(800)
+    vendidos={a['numero'] for a in plano_srv() if a['estado']!='libre'}
+    botones=v.locator("[data-clave]:not([disabled])")
+    clave=next(c for c in (botones.nth(i).get_attribute("data-clave") for i in range(min(botones.count(),60))) if c.split(":")[-1] not in vendidos)
+    numero=clave.split(":")[-1]
+    v.locator(f"[data-clave='{clave}']").click(); v.wait_for_timeout(300)
+    v.get_by_role("button", name="Crear fase de venta").click(); v.wait_for_timeout(2500)
+    cfg=v.evaluate("fetch('/api/panel/configuracion?graderias=predio-212').then(r=>r.json())")['graderias']['predio-212']['eventos']['primerConvite']
+    ok(any(numero in f['numeros'] for f in cfg['fases']), f"la fase de venta creada en el panel queda guardada en el servidor ({numero})", cfg['fases'])
+    pl=plano_srv(); libres_srv=[a['numero'] for a in pl if a['estado']=='libre']
+    ok(libres_srv==[numero], "desde ese momento el servidor solo vende el asiento de la fase", libres_srv[:5])
+    b.goto(B+"/graderias/predio-212"); b.wait_for_selector("text=Continuar con la compra", timeout=60000); b.wait_for_timeout(1500)
+    ok(b.locator("button.h-10.w-10:not([disabled])").count()==1, "el comprador ve a la venta solo ese asiento", b.locator("button.h-10.w-10:not([disabled])").count())
+    v.get_by_role("button", name="Reservar asientos").click(); v.wait_for_timeout(600)
+    v.locator(f"[data-clave='{clave}']").click(); v.wait_for_timeout(300)
+    v.get_by_role("button", name="Reservar asiento", exact=True).click(); v.wait_for_timeout(2500)
+    est=next(a['estado'] for a in plano_srv() if a['numero']==numero)
+    ok(est=="reservado", "el dueño se guarda el asiento desde el panel y el servidor lo saca de la venta", est)
+    v.screenshot(path="/tmp/t/cap/12-panel-reserva.png", full_page=True)
+    v.evaluate("localStorage.clear()"); v.reload(); v.wait_for_selector("text=Experiencia Gold", timeout=60000); v.wait_for_timeout(2000)
+    cfg2=v.evaluate("fetch('/api/panel/configuracion?graderias=predio-212').then(r=>r.json())")['graderias']['predio-212']['eventos']['primerConvite']
+    ok(cfg2['reservados'].get(numero,{}).get('reservado') is True and len(cfg2['fases'])==1, "borrando los datos del navegador, lo configurado sigue en el servidor")
+    # se deja la gradería como estaba para las demás pruebas
+    v.evaluate("""async ([f, n]) => {
+      await fetch('/api/panel/graderias/predio-212/fases/' + f, {method: 'DELETE'});
+      await fetch('/api/panel/graderias/predio-212/asientos', {method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({accion: 'liberar', numero: n, evento: 'primerConvite'})});
+    }""", [cfg2['fases'][0]['id'], numero])
     ok(len(externos)==0, "ninguna entrada se envió a servicios externos de QR", externos[:2])
     open("/tmp/t/errores.txt","w").write("\n=====\n".join(errores))
     ok(len(errores)==0, "sin errores en la consola del navegador", [e[:120] for e in errores[:4]])

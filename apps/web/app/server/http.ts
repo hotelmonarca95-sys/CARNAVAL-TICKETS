@@ -11,7 +11,11 @@ type Contexto<P> = { req: Request; params: P; usuario: Usuario | null; cuerpo: u
 type Resultado = { datos?: unknown; jsonListo?: string; status?: number; cabeceras?: Record<string, string> };
 // `origenLibre`: solo para avisos de otros sistemas (el banco), que no vienen de
 // nuestra página. Esas rutas no deben usar la sesión de nadie.
-type Opciones = { sesion?: "requerida" | "opcional" | "ninguna"; roles?: Rol[]; origenLibre?: boolean };
+type Opciones = {
+  sesion?: "requerida" | "opcional" | "ninguna"; roles?: Rol[]; origenLibre?: boolean;
+  // Solo para rutas que reciben listas de asientos (zonas de una gradería grande).
+  maxCuerpo?: number;
+};
 
 const MAX_CUERPO = 20_000;
 
@@ -52,7 +56,7 @@ export function ruta<P = Record<string, string>>(
       let cuerpo: unknown = undefined;
       if (muta) {
         const texto = await req.text();
-        if (texto.length > MAX_CUERPO) throw new ErrorApi(413, "CUERPO_MUY_GRANDE", "La solicitud es demasiado grande.");
+        if (texto.length > (opciones.maxCuerpo ?? MAX_CUERPO)) throw new ErrorApi(413, "CUERPO_MUY_GRANDE", "La solicitud es demasiado grande.");
         if (texto) {
           try {
             cuerpo = JSON.parse(texto);

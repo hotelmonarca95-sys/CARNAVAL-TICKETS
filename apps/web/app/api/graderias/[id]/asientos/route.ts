@@ -16,19 +16,26 @@ const MEMORIA_MS = 1000;
 const memoria = new Map<string, { hasta: number; json: Promise<string> }>();
 
 async function leerPlano(graderia: string, ev: string): Promise<string> {
-  const { rows } = await pool().query(
-    `select a.numero, a.zona_id as "zonaId", a.zona, a.precio_bs::float as precio,
-            case when e.en_reventa then 'reventa'
-                 when a.estado = 'retenido' and a.retenido_hasta < now() then 'libre'
-                 else a.estado end as estado
-       from asientos a
-       left join entradas e on e.asiento_id = a.id
-      where a.graderia_id = $1 and a.evento = $2
-      order by a.id`,
-    [graderia, ev],
-  );
+  // plano_venta aplica todo lo que configuró el dueño (zonas, fases, asientos
+  // rotos o guardados): es la misma regla que usa la base al apartar.
+  const [{ rows }, zonas] = await Promise.all([
+    pool().query(
+      `select numero, zona_id as "zonaId", zona, precio::float as precio, estado, motivo
+         from plano_venta($1, $2) order by asiento_id`,
+      [graderia, ev],
+    ),
+    pool().query(
+      `select id, nombre, color, precio_bs::float as precio from zonas_graderia
+        where graderia_id = $1 and evento = $2 order by orden`,
+      [graderia, ev],
+    ),
+  ]);
   if (rows.length === 0) throw new ErrorApi(404, "GRADERIA_NO_ENCONTRADA", "No encontramos esa gradería.");
-  return JSON.stringify({ graderiaId: graderia, eventoId: ev, asientos: rows });
+  return JSON.stringify({
+    graderiaId: graderia, eventoId: ev, asientos: rows,
+    // Solo si el dueño redefinió las zonas: para dibujarlas con su nombre y color.
+    zonas: zonas.rows.length ? zonas.rows : null,
+  });
 }
 
 export const GET = ruta<{ id: string }>({ sesion: "ninguna" }, async ({ req, params }) => {
